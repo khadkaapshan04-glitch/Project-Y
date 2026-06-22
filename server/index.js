@@ -228,11 +228,21 @@ async function getOrders({ email, id } = {}) {
   return ordersResult.rows.map((row) => mapOrder(row, groupedItems));
 }
 
-async function getReservations({ email } = {}) {
+async function getReservations({ email, id } = {}) {
+  const clauses = [];
   const params = [];
-  const where = email ? 'WHERE lower(email) = lower($1)' : '';
-  if (email) params.push(email);
 
+  if (email) {
+    params.push(email);
+    clauses.push(`lower(email) = lower($${params.length})`);
+  }
+
+  if (id) {
+    params.push(id);
+    clauses.push(`id = $${params.length}`);
+  }
+
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const result = await pool.query(
     `SELECT
       id,
@@ -481,7 +491,9 @@ app.patch('/api/orders/:id/status', authMiddleware, requireRole('admin', 'staff'
 
 app.get('/api/reservations', authMiddleware, asyncHandler(async (req, res) => {
   // Users can only see their own reservations; admins can filter by email
-  const email = req.user.role === 'admin' ? req.query.email : req.user.email;
+  const email = (req.user.role === 'admin' || req.user.role === 'staff')
+    ? req.query.email
+    : req.user.email;
   res.json(await getReservations({ email }));
 }));
 
@@ -517,7 +529,7 @@ app.post('/api/reservations', asyncHandler(async (req, res) => {
     ]
   );
 
-  const reservation = (await getReservations()).find((item) => item.id === id);
+  const [reservation] = await getReservations({ id });
   res.status(201).json(reservation);
 }));
 
@@ -550,7 +562,7 @@ app.patch('/api/reservations/:id', authMiddleware, requireRole('admin'), asyncHa
 
   params.push(req.params.id);
   await pool.query(`UPDATE reservations SET ${fields.join(', ')} WHERE id = $${params.length}`, params);
-  const reservation = (await getReservations()).find((item) => item.id === req.params.id);
+  const [reservation] = await getReservations({ id: req.params.id });
   if (!reservation) {
     res.status(404).json({ error: 'Reservation not found.' });
     return;
@@ -569,7 +581,7 @@ app.patch('/api/reservations/:id/status', authMiddleware, requireRole('admin'), 
      WHERE id = $4`,
     [req.body.status, table?.id || null, table?.number || null, req.params.id]
   );
-  const reservation = (await getReservations()).find((item) => item.id === req.params.id);
+  const [reservation] = await getReservations({ id: req.params.id });
   if (!reservation) {
     res.status(404).json({ error: 'Reservation not found.' });
     return;
