@@ -9,7 +9,7 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, BarChart, Bar, Cell, PieChart, Pie
 } from 'recharts';
-import { mockDb, Order, Reservation, UserProfile } from '../utils/mockDb';
+import { api, Order, Reservation, UserProfile } from '../utils/api';
 import { FloatingFood3D } from '../components/FloatingFood3D';
 
 interface DashboardPageProps {
@@ -141,38 +141,45 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
   const [userReservations, setUserReservations] = useState<Reservation[]>([]);
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
+  const [dataError, setDataError] = useState('');
 
   /* Fetch data */
   useEffect(() => {
-    if (currentUser) {
-      const allOrders = mockDb.getOrders();
-      setUserOrders(allOrders.filter(o =>
-        o.customerEmail.toLowerCase() === currentUser.email.toLowerCase()
-      ));
-      const allRes = mockDb.getReservations();
-      setUserReservations(allRes.filter(r =>
-        r.email.toLowerCase() === currentUser.email.toLowerCase()
-      ));
-    } else {
+    if (!currentUser) {
       setUserOrders([]);
       setUserReservations([]);
+      setDataError('');
+      return;
     }
-  }, [currentUser]);
 
-  /* Live poll for order updates */
-  useEffect(() => {
-    if (!currentUser) return;
-    const interval = setInterval(() => {
-      const allOrders = mockDb.getOrders();
-      setUserOrders(allOrders.filter(o =>
-        o.customerEmail.toLowerCase() === currentUser.email.toLowerCase()
-      ));
-      const allRes = mockDb.getReservations();
-      setUserReservations(allRes.filter(r =>
-        r.email.toLowerCase() === currentUser.email.toLowerCase()
-      ));
-    }, 3000);
-    return () => clearInterval(interval);
+    let isMounted = true;
+
+    const fetchUserData = async () => {
+      try {
+        const [orders, reservations] = await Promise.all([
+          api.getOrders(currentUser.email),
+          api.getReservations(currentUser.email),
+        ]);
+
+        if (isMounted) {
+          setUserOrders(orders);
+          setUserReservations(reservations);
+          setDataError('');
+        }
+      } catch (error) {
+        if (isMounted) {
+          setDataError(error instanceof Error ? error.message : 'Unable to load dashboard data.');
+        }
+      }
+    };
+
+    fetchUserData();
+    const interval = setInterval(fetchUserData, 3000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
   }, [currentUser]);
 
   /* ─── Computed Analytics ─── */
@@ -309,6 +316,12 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
         </motion.div>
 
         {/* ── Stat Cards ── */}
+        {dataError && (
+          <div className="mb-6 text-xs font-semibold text-destructive bg-destructive/5 border border-destructive/15 rounded-xl px-4 py-3">
+            {dataError}
+          </div>
+        )}
+
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
           <StatCard
             icon={DollarSign}

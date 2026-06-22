@@ -9,7 +9,7 @@ import {
   ArrowRight,
   XCircle,
 } from 'lucide-react';
-import { mockDb, Order, OrderStatus } from '../utils/mockDb';
+import { api, Order, OrderStatus } from '../utils/api';
 
 type KitchenCardMode = 'staff' | 'admin';
 
@@ -179,18 +179,41 @@ function KitchenOrderCard({
 
 export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
   const [orders, setOrders] = useState<Order[]>([]);
-
-  const fetchOrders = () => setOrders(mockDb.getOrders());
+  const [dataError, setDataError] = useState('');
 
   useEffect(() => {
+    let isMounted = true;
+
+    const fetchOrders = async () => {
+      try {
+        const nextOrders = await api.getOrders();
+        if (isMounted) {
+          setOrders(nextOrders);
+          setDataError('');
+        }
+      } catch (error) {
+        if (isMounted) {
+          setDataError(error instanceof Error ? error.message : 'Unable to load kitchen orders.');
+        }
+      }
+    };
+
     fetchOrders();
     const interval = setInterval(fetchOrders, 3000);
-    return () => clearInterval(interval);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
   }, []);
 
-  const handleStatusChange = (orderId: string, nextStatus: OrderStatus) => {
-    mockDb.updateOrderStatus(orderId, nextStatus);
-    fetchOrders();
+  const handleStatusChange = async (orderId: string, nextStatus: OrderStatus) => {
+    try {
+      const updatedOrder = await api.updateOrderStatus(orderId, nextStatus);
+      setOrders((prev) => prev.map((order) => order.id === updatedOrder.id ? updatedOrder : order));
+      setDataError('');
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Unable to update order status.');
+    }
   };
 
   const activeOrders = useMemo(
@@ -254,6 +277,12 @@ export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
           <span className="text-[10px] uppercase font-bold tracking-widest text-muted-foreground">Live</span>
         </div>
       </div>
+
+      {dataError && (
+        <div className="text-xs font-semibold text-destructive bg-destructive/5 border border-destructive/15 rounded-xl px-4 py-3">
+          {dataError}
+        </div>
+      )}
 
       <div className="grid lg:grid-cols-3 gap-6">
         {columns.map((col) => {

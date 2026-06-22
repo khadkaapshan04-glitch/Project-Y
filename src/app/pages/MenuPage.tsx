@@ -4,7 +4,7 @@ import {
   ShoppingBag, ShoppingCart, Plus, Minus, Trash2, CheckCircle2,
   Truck, UtensilsCrossed, PackageOpen, MapPin, Phone, MessageSquare, Clock
 } from 'lucide-react';
-import { mockDb, MenuItem, Order, UserProfile } from '../utils/mockDb';
+import { api, MenuItem, Order, UserProfile } from '../utils/api';
 
 interface MenuPageProps {
   currentUser: UserProfile | null;
@@ -16,10 +16,14 @@ const DELIVERY_FEE = 4.99;
 export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [activeCategory, setActiveCategory] = useState<string>('All');
-  const [cart, setCart] = useState<{ menuItem: MenuItem; quantity: number }[]>(mockDb.getCart());
+  const [cart, setCart] = useState<{ menuItem: MenuItem; quantity: number }[]>(api.getCart());
+  const [isMenuLoading, setIsMenuLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
   useEffect(() => {
-    mockDb.setCart(cart);
+    api.setCart(cart);
   }, [cart]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [orderType, setOrderType] = useState<'dine-in' | 'takeaway' | 'delivery'>('dine-in');
@@ -32,7 +36,27 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
   const [deliveryNotes, setDeliveryNotes] = useState('');
 
   useEffect(() => {
-    setMenu(mockDb.getMenu());
+    let isMounted = true;
+
+    api.getMenu()
+      .then((items) => {
+        if (isMounted) {
+          setMenu(items);
+          setLoadError('');
+        }
+      })
+      .catch((error) => {
+        if (isMounted) {
+          setLoadError(error instanceof Error ? error.message : 'Unable to load the menu.');
+        }
+      })
+      .finally(() => {
+        if (isMounted) setIsMenuLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const categories = ['All', 'Starters', 'Mains', 'Desserts', 'Beverages'];
@@ -66,10 +90,12 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
   };
 
   const cartSubtotal = cart.reduce((sum, item) => sum + (item.menuItem.price * item.quantity), 0);
-  const cartTotal = orderType === 'delivery' ? cartSubtotal + DELIVERY_FEE : cartSubtotal;
+  const deliveryFee = orderType === 'delivery' && cartSubtotal < 30 ? DELIVERY_FEE : 0;
+  const cartTotal = cartSubtotal + deliveryFee;
 
-  const handlePlaceOrder = (e: React.FormEvent) => {
+  const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCheckoutError('');
     if (!currentUser) {
       onOpenAuth();
       return;
@@ -88,25 +114,33 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
       return;
     }
 
-    const order = mockDb.placeOrder({
-      customerName: currentUser.fullName,
-      customerEmail: currentUser.email,
-      items: cart,
-      total: cartTotal,
-      type: orderType,
-      tableNumber: orderType === 'dine-in' ? tableNumber : undefined,
-      deliveryAddress: orderType === 'delivery' ? deliveryAddress : undefined,
-      deliveryPhone: orderType === 'delivery' ? deliveryPhone : undefined,
-      deliveryNotes: orderType === 'delivery' ? deliveryNotes : undefined,
-    });
+    setIsSubmittingOrder(true);
 
-    setOrderSuccess(order);
-    setCart([]);
-    setIsCartOpen(false);
-    setDeliveryAddress('');
-    setDeliveryPhone('');
-    setDeliveryNotes('');
-    setTableNumber('');
+    try {
+      const order = await api.placeOrder({
+        customerName: currentUser.fullName,
+        customerEmail: currentUser.email,
+        items: cart,
+        total: cartTotal,
+        type: orderType,
+        tableNumber: orderType === 'dine-in' ? tableNumber : undefined,
+        deliveryAddress: orderType === 'delivery' ? deliveryAddress : undefined,
+        deliveryPhone: orderType === 'delivery' ? deliveryPhone : undefined,
+        deliveryNotes: orderType === 'delivery' ? deliveryNotes : undefined,
+      });
+
+      setOrderSuccess(order);
+      setCart([]);
+      setIsCartOpen(false);
+      setDeliveryAddress('');
+      setDeliveryPhone('');
+      setDeliveryNotes('');
+      setTableNumber('');
+    } catch (error) {
+      setCheckoutError(error instanceof Error ? error.message : 'Unable to place this order.');
+    } finally {
+      setIsSubmittingOrder(false);
+    }
   };
 
   const orderTypeOptions: { key: typeof orderType; label: string; icon: React.ElementType; desc: string }[] = [
@@ -128,6 +162,9 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
               Order for dine-in, takeaway, or get it delivered fresh to your doorstep
             </p>
             <div className="w-12 h-0.5 bg-accent/40 mx-auto mt-4" />
+            {loadError && (
+              <p className="text-xs text-destructive mt-4 font-semibold">{loadError}</p>
+            )}
           </div>
 
           {/* Category Filter Tabs */}
@@ -148,7 +185,12 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
           </div>
 
           {/* Menu Items Grid */}
-          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
+          {isMenuLoading ? (
+            <div className="text-center py-16 text-xs font-semibold text-muted-foreground uppercase tracking-widest">
+              Loading menu...
+            </div>
+          ) : (
+            <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
             <AnimatePresence mode="popLayout">
               {filteredMenu.map((item) => (
                 <motion.div
@@ -207,7 +249,8 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
                 </motion.div>
               ))}
             </AnimatePresence>
-          </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -447,6 +490,12 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
                         )}
                       </AnimatePresence>
 
+                      {checkoutError && (
+                        <p className="text-[11px] text-destructive font-semibold bg-destructive/5 border border-destructive/15 rounded-lg px-3 py-2">
+                          {checkoutError}
+                        </p>
+                      )}
+
                       {/* Order Summary */}
                       <div className="space-y-1.5 pt-1">
                         <div className="flex justify-between items-center text-xs text-foreground/80">
@@ -471,18 +520,19 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
                         <div className="flex justify-between items-center text-sm font-bold text-foreground border-t border-border/20 pt-2">
                           <span>Total</span>
                           <span className="text-lg text-accent">
-                            ${(orderType === 'delivery' && cartSubtotal >= 30 ? cartSubtotal : cartTotal).toFixed(2)}
+                            ${cartTotal.toFixed(2)}
                           </span>
                         </div>
                       </div>
 
                       <button
                         type="submit"
+                        disabled={isSubmittingOrder}
                         className="w-full py-2.5 rounded-xl bg-accent text-white text-xs font-bold uppercase tracking-wider hover:shadow-lg hover:bg-accent/90 transition-all cursor-pointer flex items-center justify-center gap-2"
                       >
                         {orderType === 'delivery' && <Truck className="w-3.5 h-3.5" />}
-                        {orderType === 'delivery' ? 'Place Delivery Order' : `Place Order`}
-                        {' '}(${(orderType === 'delivery' && cartSubtotal >= 30 ? cartSubtotal : cartTotal).toFixed(2)})
+                        {isSubmittingOrder ? 'Placing Order...' : (orderType === 'delivery' ? 'Place Delivery Order' : `Place Order`)}
+                        {' '}(${cartTotal.toFixed(2)})
                       </button>
                     </form>
                   )}

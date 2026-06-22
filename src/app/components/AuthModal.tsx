@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { X, Mail, Shield, User, ChefHat } from 'lucide-react';
-import { mockDb, UserProfile } from '../utils/mockDb';
+import { api, UserProfile } from '../utils/api';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -12,31 +12,50 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSuccess }) => {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !email.includes('@')) {
       setError('Please enter a valid email address.');
       return;
     }
 
-    const user = mockDb.login(email);
-    if (user) {
-      onLoginSuccess(user);
-      onClose();
-    } else {
-      setError('Something went wrong during login.');
+    setIsSubmitting(true);
+    setError('');
+
+    try {
+      const user = await api.login(email);
+      if (user) {
+        onLoginSuccess(user);
+        onClose();
+      } else {
+        setError('Something went wrong during login.');
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Something went wrong during login.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleQuickLogin = (quickEmail: string) => {
+  const handleQuickLogin = async (quickEmail: string) => {
     setEmail(quickEmail);
-    const user = mockDb.login(quickEmail);
-    if (user) {
-      onLoginSuccess(user);
-      onClose();
+    setIsSubmitting(true);
+    setError('');
+
+    try {
+      const user = await api.login(quickEmail);
+      if (user) {
+        onLoginSuccess(user);
+        onClose();
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Something went wrong during login.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -83,9 +102,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
 
             <button
               type="submit"
+              disabled={isSubmitting}
               className="w-full py-2.5 rounded-xl bg-accent text-white text-sm font-semibold hover:shadow-md hover:bg-accent/90 transition-all cursor-pointer"
             >
-              Continue with Email
+              {isSubmitting ? 'Signing in...' : 'Continue with Email'}
             </button>
           </form>
 
@@ -101,6 +121,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
           <div className="space-y-2">
             <button
               onClick={() => handleQuickLogin('admin@flavore.com')}
+              disabled={isSubmitting}
               className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-secondary/60 hover:bg-secondary border border-border/10 text-left transition-all text-xs font-medium text-foreground hover:border-accent/20 cursor-pointer group"
             >
               <div className="flex items-center gap-2.5">
@@ -115,6 +136,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
 
             <button
               onClick={() => handleQuickLogin('staff@flavore.com')}
+              disabled={isSubmitting}
               className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-secondary/60 hover:bg-secondary border border-border/10 text-left transition-all text-xs font-medium text-foreground hover:border-accent/20 cursor-pointer group"
             >
               <div className="flex items-center gap-2.5">
@@ -129,6 +151,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
 
             <button
               onClick={() => handleQuickLogin('customer@flavore.com')}
+              disabled={isSubmitting}
               className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-secondary/60 hover:bg-secondary border border-border/10 text-left transition-all text-xs font-medium text-foreground hover:border-accent/20 cursor-pointer group"
             >
               <div className="flex items-center gap-2.5">

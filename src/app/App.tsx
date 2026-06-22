@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
 
-import { mockDb, UserProfile } from "./utils/mockDb";
+import { api, UserProfile } from "./utils/api";
 import { AuthModal } from "./components/AuthModal";
 import { HomePage } from "./pages/HomePage";
 import { MenuPage } from "./pages/MenuPage";
@@ -37,7 +37,7 @@ export default function App() {
 
   useEffect(() => {
     // Check for logged in user session
-    setCurrentUser(mockDb.getCurrentUser());
+    setCurrentUser(api.getCurrentUser());
   }, []);
 
   useEffect(() => {
@@ -62,7 +62,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    mockDb.logout();
+    api.logout();
     setCurrentUser(null);
     navigate('/');
   };
@@ -392,16 +392,16 @@ export default function App() {
         <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest hidden sm:inline">Role Switcher:</span>
         <div className="flex gap-1 bg-secondary p-1 rounded-xl">
           {[
-            { role: 'Customer', onClick: () => {
-              const u = mockDb.login('customer@flavore.com');
+            { role: 'Customer', onClick: async () => {
+              const u = await api.login('customer@flavore.com');
               if (u) handleLoginSuccess(u);
             }},
-            { role: 'Kitchen Staff', onClick: () => {
-              const u = mockDb.login('staff@flavore.com');
+            { role: 'Kitchen Staff', onClick: async () => {
+              const u = await api.login('staff@flavore.com');
               if (u) handleLoginSuccess(u);
             }},
-            { role: 'Admin', onClick: () => {
-              const u = mockDb.login('admin@flavore.com');
+            { role: 'Admin', onClick: async () => {
+              const u = await api.login('admin@flavore.com');
               if (u) handleLoginSuccess(u);
             }}
           ].map(opt => (

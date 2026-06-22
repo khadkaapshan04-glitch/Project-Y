@@ -23,7 +23,7 @@ import { Tilt3DCard } from '../components/Tilt3DCard';
 import { AnimatedWaveDivider } from '../components/AnimatedWaveDivider';
 import { WindAndGrass } from '../components/WindAndGrass';
 
-import { mockDb, UserProfile, type Reservation, type Order } from '../utils/mockDb';
+import { UserProfile } from '../utils/api';
 
 // Keep these values identical to the original App.tsx
 const foodImages = [

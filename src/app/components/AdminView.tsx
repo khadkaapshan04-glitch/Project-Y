@@ -7,7 +7,7 @@ import {
   Trophy, DollarSign, Calendar, ShoppingBag, Star, Plus, Edit3, Trash2, Check, X,
   Search, Eye, ShieldAlert, CheckCircle2, ChevronRight, Sliders
 } from 'lucide-react';
-import { mockDb, MenuItem, Order, Reservation, RestaurantTable } from '../utils/mockDb';
+import { api, MenuItem, Order, Reservation, RestaurantTable } from '../utils/api';
 
 export const AdminView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'analytics' | 'menu' | 'reservations' | 'tables'>('analytics');
@@ -17,6 +17,7 @@ export const AdminView: React.FC = () => {
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [tables, setTables] = useState<RestaurantTable[]>([]);
+  const [dataError, setDataError] = useState('');
   
   // CRUD states
   const [isEditing, setIsEditing] = useState<MenuItem | null>(null);
@@ -40,16 +41,30 @@ export const AdminView: React.FC = () => {
   // Reservation assignment state
   const [tableAssignment, setTableAssignment] = useState<{ [resId: string]: string }>({});
 
-  const refreshData = () => {
-    setOrders(mockDb.getOrders());
-    setMenu(mockDb.getMenu());
-    setReservations(mockDb.getReservations());
-    setTables(mockDb.getTables());
+  const refreshData = async () => {
+    try {
+      const [nextOrders, nextMenu, nextReservations, nextTables] = await Promise.all([
+        api.getOrders(),
+        api.getMenu(),
+        api.getReservations(),
+        api.getTables(),
+      ]);
+
+      setOrders(nextOrders);
+      setMenu(nextMenu);
+      setReservations(nextReservations);
+      setTables(nextTables);
+      setDataError('');
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Unable to load admin data.');
+    }
   };
 
   useEffect(() => {
-    refreshData();
-    const interval = setInterval(refreshData, 4000); // Poll database
+    void refreshData();
+    const interval = setInterval(() => {
+      void refreshData();
+    }, 4000); // Poll database
     return () => clearInterval(interval);
   }, []);
 
@@ -72,7 +87,7 @@ export const AdminView: React.FC = () => {
     setTablePosY(50);
   };
 
-  const handleSaveTable = (e: React.FormEvent) => {
+  const handleSaveTable = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tableNum || tableCapacity <= 0) {
       alert('Please fill out all required fields.');
@@ -87,16 +102,24 @@ export const AdminView: React.FC = () => {
       position: { x: Number(tablePosX), y: Number(tablePosY) }
     };
 
-    mockDb.saveTable(savedTable);
-    setIsEditingTable(null);
-    setIsCreatingTable(false);
-    refreshData();
+    try {
+      await api.saveTable(savedTable);
+      setIsEditingTable(null);
+      setIsCreatingTable(false);
+      await refreshData();
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Unable to save this table.');
+    }
   };
 
-  const handleDeleteTable = (id: string) => {
+  const handleDeleteTable = async (id: string) => {
     if (window.confirm('Are you sure you want to delete this table?')) {
-      mockDb.deleteTable(id);
-      refreshData();
+      try {
+        await api.deleteTable(id);
+        await refreshData();
+      } catch (error) {
+        setDataError(error instanceof Error ? error.message : 'Unable to delete this table.');
+      }
     }
   };
 
@@ -121,7 +144,7 @@ export const AdminView: React.FC = () => {
     setCrudAvailable(true);
   };
 
-  const handleSaveItem = (e: React.FormEvent) => {
+  const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!crudName || crudPrice <= 0 || !crudImg) {
       alert('Please fill out all required fields.');
@@ -138,21 +161,29 @@ export const AdminView: React.FC = () => {
       is_available: crudAvailable
     };
 
-    mockDb.saveMenuItem(savedItem);
-    setIsEditing(null);
-    setIsCreating(false);
-    refreshData();
+    try {
+      await api.saveMenuItem(savedItem);
+      setIsEditing(null);
+      setIsCreating(false);
+      await refreshData();
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Unable to save this menu item.');
+    }
   };
 
-  const handleDeleteItem = (id: string) => {
+  const handleDeleteItem = async (id: string) => {
     if (window.confirm('Are you sure you want to delete this menu item?')) {
-      mockDb.deleteMenuItem(id);
-      refreshData();
+      try {
+        await api.deleteMenuItem(id);
+        await refreshData();
+      } catch (error) {
+        setDataError(error instanceof Error ? error.message : 'Unable to delete this menu item.');
+      }
     }
   };
 
   // Reservation actions
-  const handleConfirmReservation = (id: string) => {
+  const handleConfirmReservation = async (id: string) => {
     const reservation = reservations.find(r => r.id === id);
     let tableId = tableAssignment[id];
 
@@ -164,13 +195,21 @@ export const AdminView: React.FC = () => {
       tableId = reservation.tableId;
     }
 
-    mockDb.updateReservationStatus(id, 'confirmed', tableId);
-    refreshData();
+    try {
+      await api.updateReservationStatus(id, 'confirmed', tableId);
+      await refreshData();
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Unable to confirm this reservation.');
+    }
   };
 
-  const handleCancelReservation = (id: string) => {
-    mockDb.updateReservationStatus(id, 'cancelled');
-    refreshData();
+  const handleCancelReservation = async (id: string) => {
+    try {
+      await api.updateReservationStatus(id, 'cancelled');
+      await refreshData();
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Unable to cancel this reservation.');
+    }
   };
 
   // --- ANALYTICS CALCULATIONS ---
@@ -253,6 +292,12 @@ export const AdminView: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {dataError && (
+        <div className="text-xs font-semibold text-destructive bg-destructive/5 border border-destructive/15 rounded-xl px-4 py-3">
+          {dataError}
+        </div>
+      )}
 
       {/* Tab 1: Overview & Charts */}
       {activeTab === 'analytics' && (

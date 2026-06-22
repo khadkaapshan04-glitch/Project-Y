@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CheckCircle2 } from 'lucide-react';
-import { mockDb, Reservation, UserProfile, RestaurantTable } from '../utils/mockDb';
+import { api, Reservation, UserProfile, RestaurantTable } from '../utils/api';
 import { FloatingFood3D } from '../components/FloatingFood3D';
 import { TableLayout } from '../components/TableLayout';
 
@@ -19,6 +19,9 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
   const [resDate, setResDate] = useState(new Date().toISOString().split('T')[0]);
   const [resTime, setResTime] = useState('18:00');
   const [resSuccess, setResSuccess] = useState<Reservation | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [bookingError, setBookingError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Table Selection States
   const [allTables, setAllTables] = useState<RestaurantTable[]>([]);
@@ -26,20 +29,55 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
 
   useEffect(() => {
-    setAllTables(mockDb.getTables());
+    let isMounted = true;
+
+    api.getTables()
+      .then((tables) => {
+        if (isMounted) {
+          setAllTables(tables);
+          setLoadError('');
+        }
+      })
+      .catch((error) => {
+        if (isMounted) {
+          setLoadError(error instanceof Error ? error.message : 'Unable to load tables.');
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (resDate && resTime && resGuests) {
-      const available = mockDb.getAvailableTables(resDate, resTime, resGuests);
-      setAvailableTableIds(available.map(t => t.id));
+    if (!resDate || !resTime || !resGuests) return;
 
-      // If previously selected table is no longer available, deselect it
-      if (selectedTableId && !available.some(t => t.id === selectedTableId)) {
-        setSelectedTableId(null);
-      }
+    let isMounted = true;
+
+    api.getAvailableTables(resDate, resTime, resGuests)
+      .then((available) => {
+        if (isMounted) {
+          setAvailableTableIds(available.map(t => t.id));
+          setLoadError('');
+        }
+      })
+      .catch((error) => {
+        if (isMounted) {
+          setAvailableTableIds([]);
+          setLoadError(error instanceof Error ? error.message : 'Unable to load available tables.');
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [resDate, resTime, resGuests]);
+
+  useEffect(() => {
+    if (selectedTableId && !availableTableIds.includes(selectedTableId)) {
+      setSelectedTableId(null);
     }
-  }, [resDate, resTime, resGuests, selectedTableId]);
+  }, [availableTableIds, selectedTableId]);
 
   useEffect(() => {
     if (currentUser) {
@@ -48,8 +86,9 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
     }
   }, [currentUser]);
 
-  const handleBookTable = (e: React.FormEvent) => {
+  const handleBookTable = async (e: React.FormEvent) => {
     e.preventDefault();
+    setBookingError('');
     if (!currentUser) {
       onOpenAuth();
       return;
@@ -64,23 +103,42 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
       return;
     }
 
-    const reservation = mockDb.createReservation({
-      name: resName,
-      email: resEmail,
-      phone: resPhone,
-      guests: resGuests,
-      date: resDate,
-      time: resTime,
-      tableId: selectedTableId
-    });
+    setIsSubmitting(true);
 
-    setResSuccess(mockDb.getReservations().find(r => r.id === reservation.id) || reservation);
-    setResPhone('');
-    setResGuests(2);
-    setResDate(new Date().toISOString().split('T')[0]);
-    setResTime('18:00');
-    setSelectedTableId(null);
+    try {
+      const reservation = await api.createReservation({
+        name: resName,
+        email: resEmail,
+        phone: resPhone,
+        guests: resGuests,
+        date: resDate,
+        time: resTime,
+        tableId: selectedTableId
+      });
+
+      setResSuccess(reservation);
+      setResPhone('');
+      setResGuests(2);
+      setResDate(new Date().toISOString().split('T')[0]);
+      setResTime('18:00');
+      setSelectedTableId(null);
+    } catch (error) {
+      setBookingError(error instanceof Error ? error.message : 'Unable to create this reservation.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
+
+  if (loadError && allTables.length === 0) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center px-6">
+        <div className="max-w-md text-center bg-card border border-border/20 rounded-2xl p-8 shadow-sm">
+          <p className="text-sm font-bold text-foreground mb-2">Unable to load seating layout</p>
+          <p className="text-xs text-muted-foreground">{loadError}</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!allTables || allTables.length === 0) {
     return (
@@ -161,6 +219,12 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
                       Login / Sign Up
                     </button>
                   </div>
+                )}
+
+                {bookingError && (
+                  <p className="text-[11px] text-destructive font-semibold bg-destructive/5 border border-destructive/15 rounded-lg px-3 py-2">
+                    {bookingError}
+                  </p>
                 )}
                 
                 <div className="grid md:grid-cols-3 gap-4">
@@ -256,10 +320,10 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
                   <div className="text-center pt-6 border-t border-border/10">
                     <button
                       type="submit"
-                      disabled={!selectedTableId}
+                      disabled={!selectedTableId || isSubmitting}
                       className="px-8 py-3 bg-accent text-white text-xs font-bold tracking-wider uppercase rounded-full hover:shadow-lg disabled:opacity-40 disabled:cursor-not-allowed hover:bg-accent/90 transition-all cursor-pointer"
                     >
-                      {!currentUser ? 'Login to Confirm' : (selectedTableId ? 'Confirm Table Booking' : 'Select a Table to Continue')}
+                      {isSubmitting ? 'Booking Table...' : (!currentUser ? 'Login to Confirm' : (selectedTableId ? 'Confirm Table Booking' : 'Select a Table to Continue'))}
                     </button>
                   </div>
                 </div>
