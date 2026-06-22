@@ -148,11 +148,14 @@ export const api = {
     }
   },
 
-  logout() {
+  async logout() {
     storage.removeItem(CURRENT_USER_KEY);
     storage.removeItem(TOKEN_KEY);
-    // Optional: Notify backend of logout
-    // await request<void>('/auth/logout', { method: 'POST' }).catch(() => {});
+    try {
+      await request<void>('/auth/logout', { method: 'POST' });
+    } catch (error) {
+      console.error('Logout failed:', error);
+    }
   },
 
   getMenu() {

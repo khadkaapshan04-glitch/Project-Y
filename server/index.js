@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import { rateLimit } from 'express-rate-limit';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,8 +26,24 @@ const allowedOrigins = process.env.CLIENT_ORIGIN
   ? process.env.CLIENT_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean)
   : true;
 
-app.use(cors({ origin: allowedOrigins }));
+app.use(cors({
+  origin: allowedOrigins,
+  credentials: true
+}));
+app.use(cookieParser());
 app.use(express.json({ limit: '1mb' }));
+
+// Rate limiting to prevent brute-force attacks
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  limit: 100, // Limit each IP to 100 requests per windowMs
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try again later.' }
+});
+
+// Apply rate limiter to all requests
+app.use(limiter);
 
 function genId(prefix) {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -58,12 +76,20 @@ function verifyToken(token) {
 }
 
 function authMiddleware(req, res, next) {
+  // Try to get token from Authorization header first, then from cookies
+  let token = null;
+
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Missing or invalid authorization header.' });
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice(7);
+  } else if (req.cookies && req.cookies.token) {
+    token = req.cookies.token;
   }
 
-  const token = authHeader.slice(7);
+  if (!token) {
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+
   const decoded = verifyToken(token);
   if (!decoded) {
     return res.status(401).json({ error: 'Invalid or expired token.' });
@@ -228,11 +254,21 @@ async function getOrders({ email, id } = {}) {
   return ordersResult.rows.map((row) => mapOrder(row, groupedItems));
 }
 
-async function getReservations({ email } = {}) {
+async function getReservations({ email, id } = {}) {
+  const clauses = [];
   const params = [];
-  const where = email ? 'WHERE lower(email) = lower($1)' : '';
-  if (email) params.push(email);
 
+  if (email) {
+    params.push(email);
+    clauses.push(`lower(email) = lower($${params.length})`);
+  }
+
+  if (id) {
+    params.push(id);
+    clauses.push(`id = $${params.length}`);
+  }
+
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const result = await pool.query(
     `SELECT
       id,
@@ -277,30 +313,45 @@ app.post('/api/auth/login', asyncHandler(async (req, res) => {
     return;
   }
 
+  let userProfile;
   const existing = await pool.query('SELECT email, full_name, role FROM profiles WHERE lower(email) = lower($1)', [email]);
+
   if (existing.rows[0]) {
-    const user = mapProfile(existing.rows[0]);
-    const token = generateToken(existing.rows[0]);
-    res.json({ ...user, token });
-    return;
+    userProfile = existing.rows[0];
+  } else {
+    const fullName = email
+      .split('@')[0]
+      .replace(/[^a-zA-Z]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Guest';
+
+    const created = await pool.query(
+      `INSERT INTO profiles (email, full_name, role)
+       VALUES ($1, $2, 'customer')
+       RETURNING email, full_name, role`,
+      [email, fullName]
+    );
+    userProfile = created.rows[0];
   }
 
-  const fullName = email
-    .split('@')[0]
-    .replace(/[^a-zA-Z]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim() || 'Guest';
+  const user = mapProfile(userProfile);
+  const token = generateToken(userProfile);
 
-  const created = await pool.query(
-    `INSERT INTO profiles (email, full_name, role)
-     VALUES ($1, $2, 'customer')
-     RETURNING email, full_name, role`,
-    [email, fullName]
-  );
-  const user = mapProfile(created.rows[0]);
-  const token = generateToken(created.rows[0]);
-  res.status(201).json({ ...user, token });
+  // Set HTTP-only cookie
+  res.cookie('token', token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+  });
+
+  res.status(existing.rows[0] ? 200 : 201).json({ ...user, token });
 }));
+
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie('token');
+  res.json({ ok: true });
+});
 
 app.get('/api/menu', asyncHandler(async (_req, res) => {
   const result = await pool.query(
@@ -481,7 +532,9 @@ app.patch('/api/orders/:id/status', authMiddleware, requireRole('admin', 'staff'
 
 app.get('/api/reservations', authMiddleware, asyncHandler(async (req, res) => {
   // Users can only see their own reservations; admins can filter by email
-  const email = req.user.role === 'admin' ? req.query.email : req.user.email;
+  const email = (req.user.role === 'admin' || req.user.role === 'staff')
+    ? req.query.email
+    : req.user.email;
   res.json(await getReservations({ email }));
 }));
 
@@ -517,7 +570,7 @@ app.post('/api/reservations', asyncHandler(async (req, res) => {
     ]
   );
 
-  const reservation = (await getReservations()).find((item) => item.id === id);
+  const [reservation] = await getReservations({ id });
   res.status(201).json(reservation);
 }));
 
@@ -550,7 +603,7 @@ app.patch('/api/reservations/:id', authMiddleware, requireRole('admin'), asyncHa
 
   params.push(req.params.id);
   await pool.query(`UPDATE reservations SET ${fields.join(', ')} WHERE id = $${params.length}`, params);
-  const reservation = (await getReservations()).find((item) => item.id === req.params.id);
+  const [reservation] = await getReservations({ id: req.params.id });
   if (!reservation) {
     res.status(404).json({ error: 'Reservation not found.' });
     return;
@@ -569,7 +622,7 @@ app.patch('/api/reservations/:id/status', authMiddleware, requireRole('admin'), 
      WHERE id = $4`,
     [req.body.status, table?.id || null, table?.number || null, req.params.id]
   );
-  const reservation = (await getReservations()).find((item) => item.id === req.params.id);
+  const [reservation] = await getReservations({ id: req.params.id });
   if (!reservation) {
     res.status(404).json({ error: 'Reservation not found.' });
     return;
