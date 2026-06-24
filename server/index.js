@@ -178,12 +178,66 @@ function normalizeSnapshot(snapshot) {
   };
 }
 
-function mapOrder(row, groupedItems) {
-  return {
+
+async function getOrders({ email, id } = {}) {
+  const clauses = [];
+  const params = [];
+
+  if (email) {
+    params.push(email);
+    clauses.push(`lower(o.customer_email) = lower($${params.length})`);
+  }
+
+  if (id) {
+    params.push(id);
+    clauses.push(`o.id = $${params.length}`);
+  }
+
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+
+  /**
+   * Optimized: Fetch orders and their items in a single database round-trip using jsonb_agg.
+   * This eliminates the 1+1 query pattern and offloads data aggregation to PostgreSQL.
+   */
+  const result = await pool.query(
+    `SELECT
+      o.id,
+      o.customer_name,
+      o.customer_email,
+      o.status,
+      o.total,
+      o.type,
+      o.table_number,
+      o.delivery_address,
+      o.delivery_phone,
+      o.delivery_notes,
+      o.estimated_delivery,
+      o.created_at,
+      COALESCE(
+        jsonb_agg(
+          jsonb_build_object(
+            'menuItem', oi.menu_item_snapshot,
+            'quantity', oi.quantity
+          ) ORDER BY oi.id ASC
+        ) FILTER (WHERE oi.id IS NOT NULL),
+        '[]'
+      ) as items
+    FROM orders o
+    LEFT JOIN order_items oi ON o.id = oi.order_id
+    ${where}
+    GROUP BY o.id
+    ORDER BY o.created_at DESC`,
+    params
+  );
+
+  return result.rows.map(row => ({
     id: row.id,
     customerName: row.customer_name,
     customerEmail: row.customer_email,
-    items: groupedItems[row.id] || [],
+    items: (row.items || []).map(item => ({
+      menuItem: normalizeSnapshot(item.menuItem),
+      quantity: Number(item.quantity)
+    })),
     status: row.status,
     total: Number(row.total),
     type: row.type,
@@ -193,65 +247,7 @@ function mapOrder(row, groupedItems) {
     deliveryNotes: row.delivery_notes || undefined,
     estimatedDelivery: row.estimated_delivery ? new Date(row.estimated_delivery).toISOString() : undefined,
     created_at: new Date(row.created_at).toISOString(),
-  };
-}
-
-async function getOrders({ email, id } = {}) {
-  const clauses = [];
-  const params = [];
-
-  if (email) {
-    params.push(email);
-    clauses.push(`lower(customer_email) = lower($${params.length})`);
-  }
-
-  if (id) {
-    params.push(id);
-    clauses.push(`id = $${params.length}`);
-  }
-
-  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-  const ordersResult = await pool.query(
-    `SELECT
-      id,
-      customer_name,
-      customer_email,
-      status,
-      total,
-      type,
-      table_number,
-      delivery_address,
-      delivery_phone,
-      delivery_notes,
-      estimated_delivery,
-      created_at
-    FROM orders
-    ${where}
-    ORDER BY created_at DESC`,
-    params
-  );
-
-  if (ordersResult.rows.length === 0) return [];
-
-  const orderIds = ordersResult.rows.map((order) => order.id);
-  const itemsResult = await pool.query(
-    `SELECT order_id, quantity, menu_item_snapshot
-     FROM order_items
-     WHERE order_id = ANY($1::text[])
-     ORDER BY id ASC`,
-    [orderIds]
-  );
-
-  const groupedItems = itemsResult.rows.reduce((acc, item) => {
-    if (!acc[item.order_id]) acc[item.order_id] = [];
-    acc[item.order_id].push({
-      menuItem: normalizeSnapshot(item.menu_item_snapshot),
-      quantity: Number(item.quantity),
-    });
-    return acc;
-  }, {});
-
-  return ordersResult.rows.map((row) => mapOrder(row, groupedItems));
+  }));
 }
 
 async function getReservations({ email, id } = {}) {
