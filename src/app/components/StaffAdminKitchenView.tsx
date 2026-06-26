@@ -22,13 +22,13 @@ const STATUS_PILL: Record<OrderStatus, string> = {
   cancelled: 'bg-red-50 text-red-700 border border-red-200',
 };
 
-function StatusPill({ status }: { status: OrderStatus }) {
+const StatusPill = React.memo(({ status }: { status: OrderStatus }) => {
   return (
     <span className={`px-2 py-0.5 rounded-full font-bold uppercase text-[9px] ${STATUS_PILL[status]}`}>
       {status.replace(/-/g, ' ')}
     </span>
   );
-}
+});
 
 const stepsForProgress: OrderStatus[] = ['pending', 'preparing', 'ready', 'out-for-delivery'];
 
@@ -54,7 +54,7 @@ function getStaffNext(order: Order): OrderStatus | null {
   return null;
 }
 
-function KitchenOrderCard({
+const KitchenOrderCard = React.memo(({
   order,
   mode,
   onAdvance,
@@ -64,7 +64,7 @@ function KitchenOrderCard({
   mode: KitchenCardMode;
   onAdvance: (next: OrderStatus) => void;
   onDecline: () => void;
-}) {
+}) => {
   const displayType = getDisplayType(order);
   const nextStaff = getStaffNext(order);
 
@@ -175,7 +175,7 @@ function KitchenOrderCard({
       </div>
     </motion.div>
   );
-}
+});
 
 export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -188,7 +188,8 @@ export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
       try {
         const nextOrders = await api.getOrders();
         if (isMounted) {
-          setOrders(nextOrders);
+          // Optimized: Only update state if data actually changed to prevent redundant re-renders.
+          setOrders(prev => JSON.stringify(prev) === JSON.stringify(nextOrders) ? prev : nextOrders);
           setDataError('');
         }
       } catch (error) {

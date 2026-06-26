@@ -162,8 +162,10 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
         ]);
 
         if (isMounted) {
-          setUserOrders(orders);
-          setUserReservations(reservations);
+          // Optimized: Only update state if data actually changed to prevent redundant re-renders
+          // and expensive analytics re-computations.
+          setUserOrders(prev => JSON.stringify(prev) === JSON.stringify(orders) ? prev : orders);
+          setUserReservations(prev => JSON.stringify(prev) === JSON.stringify(reservations) ? prev : reservations);
           setDataError('');
         }
       } catch (error) {
