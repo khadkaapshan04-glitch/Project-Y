@@ -20,12 +20,12 @@ interface DashboardPageProps {
 type DashboardTab = 'overview' | 'orders' | 'reservations';
 
 /* ─── Stat Card ─── */
-function StatCard({
+const StatCard = React.memo(({
   icon: Icon, label, value, subtitle, color, delay
 }: {
   icon: React.ElementType; label: string; value: string; subtitle?: string;
   color: string; delay: number;
-}) {
+}) => {
   return (
     <motion.div
       initial={{ opacity: 0, y: 24 }}
@@ -60,10 +60,10 @@ function StatCard({
       </div>
     </motion.div>
   );
-}
+});
 
 /* ─── Status Badge ─── */
-function StatusBadge({ status }: { status: string }) {
+const StatusBadge = React.memo(({ status }: { status: string }) => {
   const config: Record<string, { bg: string; text: string; border: string }> = {
     pending:            { bg: 'bg-amber-50', text: 'text-amber-600', border: 'border-amber-200' },
     preparing:          { bg: 'bg-blue-50', text: 'text-blue-600', border: 'border-blue-200' },
@@ -79,7 +79,7 @@ function StatusBadge({ status }: { status: string }) {
       {status.replace(/-/g, ' ')}
     </span>
   );
-}
+});
 
 /* ─── Custom Recharts Tooltip ─── */
 function CustomTooltip({ active, payload, label }: any) {
@@ -162,8 +162,17 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
         ]);
 
         if (isMounted) {
-          setUserOrders(orders);
-          setUserReservations(reservations);
+          // Use functional updates with equality check to prevent redundant re-renders
+          setUserOrders(prev => {
+            const nextJson = JSON.stringify(orders);
+            if (JSON.stringify(prev) === nextJson) return prev;
+            return orders;
+          });
+          setUserReservations(prev => {
+            const nextJson = JSON.stringify(reservations);
+            if (JSON.stringify(prev) === nextJson) return prev;
+            return reservations;
+          });
           setDataError('');
         }
       } catch (error) {
