@@ -6,11 +6,16 @@ import { mockDb, Order, OrderStatus } from '../utils/mockDb';
 export const KitchenView: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
 
-  const fetchOrders = () => {
-    setOrders(mockDb.getOrders());
-  };
-
   useEffect(() => {
+    let hasFetchedOnce = false;
+
+    const fetchOrders = () => {
+      if (document.visibilityState !== 'visible' && hasFetchedOnce) return;
+      const nextOrders = mockDb.getOrders();
+      hasFetchedOnce = true;
+      setOrders((prev) => (JSON.stringify(prev) === JSON.stringify(nextOrders) ? prev : nextOrders));
+    };
+
     fetchOrders();
     const interval = setInterval(fetchOrders, 3000); // refresh every 3 seconds for real-time emulation
     return () => clearInterval(interval);

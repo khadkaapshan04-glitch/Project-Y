@@ -54,17 +54,15 @@ function getStaffNext(order: Order): OrderStatus | null {
   return null;
 }
 
-function KitchenOrderCard({
+const KitchenOrderCard = React.memo(({
   order,
   mode,
-  onAdvance,
-  onDecline,
+  onStatusChange,
 }: {
   order: Order;
   mode: KitchenCardMode;
-  onAdvance: (next: OrderStatus) => void;
-  onDecline: () => void;
-}) {
+  onStatusChange: (id: string, next: OrderStatus) => void;
+}) => {
   const displayType = getDisplayType(order);
   const nextStaff = getStaffNext(order);
 
@@ -144,7 +142,7 @@ function KitchenOrderCard({
         <div className="flex items-center gap-2">
           {mode === 'admin' && canDecline && (
             <button
-              onClick={onDecline}
+              onClick={() => onStatusChange(order.id, 'cancelled')}
               className="px-3 py-1.5 rounded-xl text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer bg-secondary hover:bg-red-50 hover:text-red-600 border border-red-200/60"
               title="Decline / Cancel order"
             >
@@ -155,7 +153,7 @@ function KitchenOrderCard({
           <button
             onClick={() => {
               if (!canAdvance) return;
-              if (mode === 'staff' && nextStaff) onAdvance(nextStaff);
+              if (mode === 'staff' && nextStaff) onStatusChange(order.id, nextStaff);
             }}
             disabled={!canAdvance}
             className={`px-3 py-1.5 rounded-xl text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${primaryStyle} disabled:opacity-60 disabled:cursor-not-allowed`}
@@ -175,7 +173,7 @@ function KitchenOrderCard({
       </div>
     </motion.div>
   );
-}
+});
 
 export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -183,12 +181,15 @@ export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
 
   useEffect(() => {
     let isMounted = true;
+    let hasFetchedOnce = false;
 
     const fetchOrders = async () => {
+      if (document.visibilityState !== 'visible' && hasFetchedOnce) return;
       try {
         const nextOrders = await api.getOrders();
         if (isMounted) {
-          setOrders(nextOrders);
+          hasFetchedOnce = true;
+          setOrders((prev) => (JSON.stringify(prev) === JSON.stringify(nextOrders) ? prev : nextOrders));
           setDataError('');
         }
       } catch (error) {
@@ -206,15 +207,18 @@ export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
     };
   }, []);
 
-  const handleStatusChange = async (orderId: string, nextStatus: OrderStatus) => {
+  const handleStatusChange = React.useCallback(async (orderId: string, nextStatus: OrderStatus) => {
     try {
       const updatedOrder = await api.updateOrderStatus(orderId, nextStatus);
-      setOrders((prev) => prev.map((order) => order.id === updatedOrder.id ? updatedOrder : order));
+      setOrders((prev) => {
+        const nextOrders = prev.map((order) => order.id === updatedOrder.id ? updatedOrder : order);
+        return JSON.stringify(prev) === JSON.stringify(nextOrders) ? prev : nextOrders;
+      });
       setDataError('');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to update order status.');
     }
-  };
+  }, []);
 
   const activeOrders = useMemo(
     () => orders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled'),
@@ -317,8 +321,7 @@ export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
                         key={order.id}
                         order={order}
                         mode={mode}
-                        onAdvance={(next) => handleStatusChange(order.id, next)}
-                        onDecline={() => handleStatusChange(order.id, 'cancelled')}
+                        onStatusChange={handleStatusChange}
                       />
                     ))
                   )}
