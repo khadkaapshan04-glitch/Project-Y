@@ -20,12 +20,12 @@ interface DashboardPageProps {
 type DashboardTab = 'overview' | 'orders' | 'reservations';
 
 /* ─── Stat Card ─── */
-function StatCard({
+const StatCard = React.memo(({
   icon: Icon, label, value, subtitle, color, delay
 }: {
   icon: React.ElementType; label: string; value: string; subtitle?: string;
   color: string; delay: number;
-}) {
+}) => {
   return (
     <motion.div
       initial={{ opacity: 0, y: 24 }}
@@ -60,10 +60,10 @@ function StatCard({
       </div>
     </motion.div>
   );
-}
+});
 
 /* ─── Status Badge ─── */
-function StatusBadge({ status }: { status: string }) {
+const StatusBadge = React.memo(({ status }: { status: string }) => {
   const config: Record<string, { bg: string; text: string; border: string }> = {
     pending:            { bg: 'bg-amber-50', text: 'text-amber-600', border: 'border-amber-200' },
     preparing:          { bg: 'bg-blue-50', text: 'text-blue-600', border: 'border-blue-200' },
@@ -79,10 +79,10 @@ function StatusBadge({ status }: { status: string }) {
       {status.replace(/-/g, ' ')}
     </span>
   );
-}
+});
 
 /* ─── Custom Recharts Tooltip ─── */
-function CustomTooltip({ active, payload, label }: any) {
+const CustomTooltip = React.memo(({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-card/95 backdrop-blur-lg border border-border/30 rounded-xl shadow-xl p-3 min-w-[140px]">
@@ -90,7 +90,7 @@ function CustomTooltip({ active, payload, label }: any) {
       <p className="text-base font-display font-bold text-foreground">${payload[0].value.toFixed(2)}</p>
     </div>
   );
-}
+});
 
 /* ─── Order Progress Bar ─── */
 function OrderProgressBar({ status, type }: { status: string; type?: string }) {
@@ -153,8 +153,12 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
     }
 
     let isMounted = true;
+    let hasFetchedOnce = false;
 
     const fetchUserData = async () => {
+      // Allow initial fetch even in background, then respect visibility for polling
+      if (document.visibilityState !== 'visible' && hasFetchedOnce) return;
+
       try {
         const [orders, reservations] = await Promise.all([
           api.getOrders(currentUser.email),
@@ -162,8 +166,9 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
         ]);
 
         if (isMounted) {
-          setUserOrders(orders);
-          setUserReservations(reservations);
+          hasFetchedOnce = true;
+          setUserOrders((prev) => (JSON.stringify(prev) === JSON.stringify(orders) ? prev : orders));
+          setUserReservations((prev) => (JSON.stringify(prev) === JSON.stringify(reservations) ? prev : reservations));
           setDataError('');
         }
       } catch (error) {
