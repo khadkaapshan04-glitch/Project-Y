@@ -154,7 +154,14 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
 
     let isMounted = true;
 
+    let hasFetchedOnce = false;
+
     const fetchUserData = async () => {
+      // Optimization: Only poll if tab is visible or if we haven't fetched yet
+      if (document.visibilityState !== 'visible' && hasFetchedOnce) {
+        return;
+      }
+
       try {
         const [orders, reservations] = await Promise.all([
           api.getOrders(currentUser.email),
@@ -162,9 +169,17 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
         ]);
 
         if (isMounted) {
-          setUserOrders(orders);
-          setUserReservations(reservations);
+          // Optimization: Only update state if data has actually changed
+          setUserOrders(prev => {
+            if (JSON.stringify(prev) === JSON.stringify(orders)) return prev;
+            return orders;
+          });
+          setUserReservations(prev => {
+            if (JSON.stringify(prev) === JSON.stringify(reservations)) return prev;
+            return reservations;
+          });
           setDataError('');
+          hasFetchedOnce = true;
         }
       } catch (error) {
         if (isMounted) {

@@ -41,7 +41,12 @@ export const AdminView: React.FC = () => {
   // Reservation assignment state
   const [tableAssignment, setTableAssignment] = useState<{ [resId: string]: string }>({});
 
-  const refreshData = async () => {
+  const refreshData = async (options: { force?: boolean } = {}) => {
+    // Optimization: Skip refresh if tab is hidden and not forced (initial load)
+    if (document.visibilityState !== 'visible' && !options.force) {
+      return;
+    }
+
     try {
       const [nextOrders, nextMenu, nextReservations, nextTables] = await Promise.all([
         api.getOrders(),
@@ -50,10 +55,23 @@ export const AdminView: React.FC = () => {
         api.getTables(),
       ]);
 
-      setOrders(nextOrders);
-      setMenu(nextMenu);
-      setReservations(nextReservations);
-      setTables(nextTables);
+      // Optimization: Only update state if data has actually changed
+      setOrders(prev => {
+        if (JSON.stringify(prev) === JSON.stringify(nextOrders)) return prev;
+        return nextOrders;
+      });
+      setMenu(prev => {
+        if (JSON.stringify(prev) === JSON.stringify(nextMenu)) return prev;
+        return nextMenu;
+      });
+      setReservations(prev => {
+        if (JSON.stringify(prev) === JSON.stringify(nextReservations)) return prev;
+        return nextReservations;
+      });
+      setTables(prev => {
+        if (JSON.stringify(prev) === JSON.stringify(nextTables)) return prev;
+        return nextTables;
+      });
       setDataError('');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to load admin data.');
@@ -61,7 +79,7 @@ export const AdminView: React.FC = () => {
   };
 
   useEffect(() => {
-    void refreshData();
+    void refreshData({ force: true });
     const interval = setInterval(() => {
       void refreshData();
     }, 4000); // Poll database
