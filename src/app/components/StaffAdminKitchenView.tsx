@@ -183,13 +183,24 @@ export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
 
   useEffect(() => {
     let isMounted = true;
+    let hasFetchedOnce = false;
 
     const fetchOrders = async () => {
+      // Optimization: Only poll if tab is visible or if we haven't fetched yet
+      if (document.visibilityState !== 'visible' && hasFetchedOnce) {
+        return;
+      }
+
       try {
         const nextOrders = await api.getOrders();
         if (isMounted) {
-          setOrders(nextOrders);
+          // Optimization: Only update state if data has actually changed
+          setOrders(prev => {
+            if (JSON.stringify(prev) === JSON.stringify(nextOrders)) return prev;
+            return nextOrders;
+          });
           setDataError('');
+          hasFetchedOnce = true;
         }
       } catch (error) {
         if (isMounted) {
