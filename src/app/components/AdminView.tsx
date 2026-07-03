@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area 
@@ -41,19 +41,30 @@ export const AdminView: React.FC = () => {
   // Reservation assignment state
   const [tableAssignment, setTableAssignment] = useState<{ [resId: string]: string }>({});
 
-  const refreshData = async () => {
+  // Bolt: Make data fetching tab-aware to reduce network traffic and backend load.
+  const refreshData = async (tab: 'analytics' | 'menu' | 'reservations' | 'tables') => {
     try {
-      const [nextOrders, nextMenu, nextReservations, nextTables] = await Promise.all([
-        api.getOrders(),
-        api.getMenu(),
-        api.getReservations(),
-        api.getTables(),
-      ]);
-
-      setOrders(nextOrders);
-      setMenu(nextMenu);
-      setReservations(nextReservations);
-      setTables(nextTables);
+      if (tab === 'analytics') {
+        const [nextOrders, nextRes] = await Promise.all([
+          api.getOrders(),
+          api.getReservations()
+        ]);
+        setOrders(nextOrders);
+        setReservations(nextRes);
+      } else if (tab === 'menu') {
+        const nextMenu = await api.getMenu();
+        setMenu(nextMenu);
+      } else if (tab === 'reservations') {
+        const [nextRes, nextTables] = await Promise.all([
+          api.getReservations(),
+          api.getTables()
+        ]);
+        setReservations(nextRes);
+        setTables(nextTables);
+      } else if (tab === 'tables') {
+        const nextTables = await api.getTables();
+        setTables(nextTables);
+      }
       setDataError('');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to load admin data.');
@@ -61,12 +72,12 @@ export const AdminView: React.FC = () => {
   };
 
   useEffect(() => {
-    void refreshData();
+    void refreshData(activeTab);
     const interval = setInterval(() => {
-      void refreshData();
-    }, 4000); // Poll database
+      void refreshData(activeTab);
+    }, 4000); // Poll database for active tab only
     return () => clearInterval(interval);
-  }, []);
+  }, [activeTab]);
 
   // Table CRUD Operations
   const handleOpenEditTable = (table: RestaurantTable) => {
@@ -106,7 +117,7 @@ export const AdminView: React.FC = () => {
       await api.saveTable(savedTable);
       setIsEditingTable(null);
       setIsCreatingTable(false);
-      await refreshData();
+      await refreshData('tables');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to save this table.');
     }
@@ -116,7 +127,7 @@ export const AdminView: React.FC = () => {
     if (window.confirm('Are you sure you want to delete this table?')) {
       try {
         await api.deleteTable(id);
-        await refreshData();
+        await refreshData('tables');
       } catch (error) {
         setDataError(error instanceof Error ? error.message : 'Unable to delete this table.');
       }
@@ -165,7 +176,7 @@ export const AdminView: React.FC = () => {
       await api.saveMenuItem(savedItem);
       setIsEditing(null);
       setIsCreating(false);
-      await refreshData();
+      await refreshData('menu');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to save this menu item.');
     }
@@ -175,7 +186,7 @@ export const AdminView: React.FC = () => {
     if (window.confirm('Are you sure you want to delete this menu item?')) {
       try {
         await api.deleteMenuItem(id);
-        await refreshData();
+        await refreshData('menu');
       } catch (error) {
         setDataError(error instanceof Error ? error.message : 'Unable to delete this menu item.');
       }
@@ -197,7 +208,7 @@ export const AdminView: React.FC = () => {
 
     try {
       await api.updateReservationStatus(id, 'confirmed', tableId);
-      await refreshData();
+      await refreshData('reservations');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to confirm this reservation.');
     }
@@ -206,19 +217,20 @@ export const AdminView: React.FC = () => {
   const handleCancelReservation = async (id: string) => {
     try {
       await api.updateReservationStatus(id, 'cancelled');
-      await refreshData();
+      await refreshData('reservations');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to cancel this reservation.');
     }
   };
 
   // --- ANALYTICS CALCULATIONS ---
-  const totalSales = orders.reduce((sum, o) => o.status === 'delivered' ? sum + o.total : sum, 0);
-  const totalOrdersCount = orders.length;
-  const activeReservationsCount = reservations.filter(r => r.status === 'pending').length;
+  // Bolt: Memoize expensive analytics to prevent redundant calculations on every render.
+  const totalSales = useMemo(() => orders.reduce((sum, o) => o.status === 'delivered' ? sum + o.total : sum, 0), [orders]);
+  const totalOrdersCount = useMemo(() => orders.length, [orders]);
+  const activeReservationsCount = useMemo(() => reservations.filter(r => r.status === 'pending').length, [reservations]);
   
   // Sales Trend chart data (Hourly mock calculation based on real times)
-  const salesByHour = (() => {
+  const salesByHour = useMemo(() => {
     const hourlyData: { [key: string]: number } = {};
     orders.forEach(o => {
       if (o.status !== 'delivered') return;
@@ -241,12 +253,12 @@ export const AdminView: React.FC = () => {
 
     return hrs.map(h => ({
       hour: h + ':00',
-      Sales: Number(hourlyData[h].toFixed(2))
+      Sales: Number((hourlyData[h] || 0).toFixed(2))
     }));
-  })();
+  }, [orders]);
 
   // Menu Category Popularity chart data
-  const categoryStats = (() => {
+  const categoryStats = useMemo(() => {
     const stats: { [key: string]: number } = { Starters: 0, Mains: 0, Desserts: 0, Beverages: 0 };
     orders.forEach(o => {
       o.items.forEach(it => {
@@ -259,7 +271,7 @@ export const AdminView: React.FC = () => {
       name: cat,
       Orders: stats[cat]
     }));
-  })();
+  }, [orders]);
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto px-6 lg:px-10 py-6">

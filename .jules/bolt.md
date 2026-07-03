@@ -1,0 +1,3 @@
+## 2026-07-03 - [Selective Data Fetching Pitfall]
+**Learning:** Implementing tab-aware polling (only fetching data relevant to the current view) can cause runtime crashes in derived state (like analytics or totalizers) if those calculations assume data is always present. In AdminView.tsx, switching away from the 'analytics' tab meant 'orders' became stale or empty, which caused a TypeError when calling .toFixed() on undefined values in the chart data mapping.
+**Action:** Always include null-checks or default values (e.g., `(data || 0)`) in memoized analytics when implementing selective data fetching. Ensure derived state degrades gracefully when its source data is not being polled.
