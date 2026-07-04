@@ -180,16 +180,22 @@ function KitchenOrderCard({
 export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [dataError, setDataError] = useState('');
+  const hasFetchedOnce = React.useRef(false);
 
   useEffect(() => {
     let isMounted = true;
 
     const fetchOrders = async () => {
+      // Performance: Skip polling if tab is backgrounded, unless it's the first fetch
+      if (document.visibilityState !== 'visible' && hasFetchedOnce.current) return;
+
       try {
         const nextOrders = await api.getOrders();
         if (isMounted) {
-          setOrders(nextOrders);
+          // Performance: Only update state if data actually changed to prevent redundant re-renders
+          setOrders(prev => JSON.stringify(prev) === JSON.stringify(nextOrders) ? prev : nextOrders);
           setDataError('');
+          hasFetchedOnce.current = true;
         }
       } catch (error) {
         if (isMounted) {
@@ -198,8 +204,8 @@ export function StaffAdminKitchenView({ mode }: { mode: KitchenCardMode }) {
       }
     };
 
-    fetchOrders();
-    const interval = setInterval(fetchOrders, 3000);
+    void fetchOrders();
+    const interval = setInterval(() => void fetchOrders(), 3000);
     return () => {
       isMounted = false;
       clearInterval(interval);
