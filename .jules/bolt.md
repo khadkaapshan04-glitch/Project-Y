@@ -1,0 +1,3 @@
+## 2025-05-25 - Resource-Aware Polling & Tab-Specific Data Fetching
+**Learning:** In dashboard-heavy applications with frequent polling, significant network and CPU resources are wasted if the tab is backgrounded or if data for inactive views is repeatedly fetched.
+**Action:** Implement visibility-aware guards using `document.visibilityState` for all intervals. Optimize polling functions to be tab-aware, fetching only the subset of data required for the current view. Use `JSON.stringify` comparison in state setters to prevent redundant re-renders when API data is identical but return new references.

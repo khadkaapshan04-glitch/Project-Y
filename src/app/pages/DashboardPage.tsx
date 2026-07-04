@@ -142,6 +142,7 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
   const [dataError, setDataError] = useState('');
+  const hasFetchedOnce = React.useRef(false);
 
   /* Fetch data */
   useEffect(() => {
@@ -149,12 +150,16 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
       setUserOrders([]);
       setUserReservations([]);
       setDataError('');
+      hasFetchedOnce.current = false;
       return;
     }
 
     let isMounted = true;
 
     const fetchUserData = async () => {
+      // Performance: Skip polling if tab is backgrounded, unless it's the first fetch
+      if (document.visibilityState !== 'visible' && hasFetchedOnce.current) return;
+
       try {
         const [orders, reservations] = await Promise.all([
           api.getOrders(currentUser.email),
@@ -162,9 +167,11 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
         ]);
 
         if (isMounted) {
-          setUserOrders(orders);
-          setUserReservations(reservations);
+          // Performance: Only update state if data actually changed to prevent redundant re-renders
+          setUserOrders(prev => JSON.stringify(prev) === JSON.stringify(orders) ? prev : orders);
+          setUserReservations(prev => JSON.stringify(prev) === JSON.stringify(reservations) ? prev : reservations);
           setDataError('');
+          hasFetchedOnce.current = true;
         }
       } catch (error) {
         if (isMounted) {
@@ -173,8 +180,8 @@ export function DashboardPage({ currentUser }: DashboardPageProps) {
       }
     };
 
-    fetchUserData();
-    const interval = setInterval(fetchUserData, 3000);
+    void fetchUserData();
+    const interval = setInterval(() => void fetchUserData(), 3000);
 
     return () => {
       isMounted = false;
