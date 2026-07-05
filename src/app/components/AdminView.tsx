@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area 
@@ -41,19 +41,52 @@ export const AdminView: React.FC = () => {
   // Reservation assignment state
   const [tableAssignment, setTableAssignment] = useState<{ [resId: string]: string }>({});
 
-  const refreshData = async () => {
+  /**
+   * Refreshes data based on the active tab to reduce backend load.
+   * Uses JSON.stringify to prevent unnecessary re-renders when data hasn't changed.
+   */
+  const refreshData = async (targetTab?: string) => {
     try {
-      const [nextOrders, nextMenu, nextReservations, nextTables] = await Promise.all([
-        api.getOrders(),
-        api.getMenu(),
-        api.getReservations(),
-        api.getTables(),
-      ]);
+      const active = targetTab || activeTab;
 
-      setOrders(nextOrders);
-      setMenu(nextMenu);
-      setReservations(nextReservations);
-      setTables(nextTables);
+      if (active === 'analytics') {
+        const [nextOrders, nextReservations, nextMenu] = await Promise.all([
+          api.getOrders(),
+          api.getReservations(),
+          api.getMenu(),
+        ]);
+
+        setOrders(prev => JSON.stringify(prev) === JSON.stringify(nextOrders) ? prev : nextOrders);
+        setReservations(prev => JSON.stringify(prev) === JSON.stringify(nextReservations) ? prev : nextReservations);
+        setMenu(prev => JSON.stringify(prev) === JSON.stringify(nextMenu) ? prev : nextMenu);
+      } else if (active === 'menu') {
+        const nextMenu = await api.getMenu();
+        setMenu(prev => JSON.stringify(prev) === JSON.stringify(nextMenu) ? prev : nextMenu);
+      } else if (active === 'reservations') {
+        const [nextReservations, nextTables] = await Promise.all([
+          api.getReservations(),
+          api.getTables(),
+        ]);
+        setReservations(prev => JSON.stringify(prev) === JSON.stringify(nextReservations) ? prev : nextReservations);
+        setTables(prev => JSON.stringify(prev) === JSON.stringify(nextTables) ? prev : nextTables);
+      } else if (active === 'tables') {
+        const nextTables = await api.getTables();
+        setTables(prev => JSON.stringify(prev) === JSON.stringify(nextTables) ? prev : nextTables);
+      } else {
+        // Initial load or unknown tab - fetch all
+        const [nextOrders, nextMenu, nextReservations, nextTables] = await Promise.all([
+          api.getOrders(),
+          api.getMenu(),
+          api.getReservations(),
+          api.getTables(),
+        ]);
+
+        setOrders(prev => JSON.stringify(prev) === JSON.stringify(nextOrders) ? prev : nextOrders);
+        setMenu(prev => JSON.stringify(prev) === JSON.stringify(nextMenu) ? prev : nextMenu);
+        setReservations(prev => JSON.stringify(prev) === JSON.stringify(nextReservations) ? prev : nextReservations);
+        setTables(prev => JSON.stringify(prev) === JSON.stringify(nextTables) ? prev : nextTables);
+      }
+
       setDataError('');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to load admin data.');
@@ -61,12 +94,18 @@ export const AdminView: React.FC = () => {
   };
 
   useEffect(() => {
+    // Initial fetch
     void refreshData();
+
     const interval = setInterval(() => {
-      void refreshData();
-    }, 4000); // Poll database
+      // Optimization: Skip polling if tab is hidden to save resources
+      if (document.visibilityState === 'visible') {
+        void refreshData();
+      }
+    }, 4000);
+
     return () => clearInterval(interval);
-  }, []);
+  }, [activeTab]); // Refresh when tab changes or on interval
 
   // Table CRUD Operations
   const handleOpenEditTable = (table: RestaurantTable) => {
@@ -213,12 +252,12 @@ export const AdminView: React.FC = () => {
   };
 
   // --- ANALYTICS CALCULATIONS ---
-  const totalSales = orders.reduce((sum, o) => o.status === 'delivered' ? sum + o.total : sum, 0);
-  const totalOrdersCount = orders.length;
-  const activeReservationsCount = reservations.filter(r => r.status === 'pending').length;
+  const totalSales = useMemo(() => orders.reduce((sum, o) => o.status === 'delivered' ? sum + o.total : sum, 0), [orders]);
+  const totalOrdersCount = useMemo(() => orders.length, [orders]);
+  const activeReservationsCount = useMemo(() => reservations.filter(r => r.status === 'pending').length, [reservations]);
   
   // Sales Trend chart data (Hourly mock calculation based on real times)
-  const salesByHour = (() => {
+  const salesByHour = useMemo(() => {
     const hourlyData: { [key: string]: number } = {};
     orders.forEach(o => {
       if (o.status !== 'delivered') return;
@@ -243,10 +282,10 @@ export const AdminView: React.FC = () => {
       hour: h + ':00',
       Sales: Number(hourlyData[h].toFixed(2))
     }));
-  })();
+  }, [orders]);
 
   // Menu Category Popularity chart data
-  const categoryStats = (() => {
+  const categoryStats = useMemo(() => {
     const stats: { [key: string]: number } = { Starters: 0, Mains: 0, Desserts: 0, Beverages: 0 };
     orders.forEach(o => {
       o.items.forEach(it => {
@@ -259,7 +298,7 @@ export const AdminView: React.FC = () => {
       name: cat,
       Orders: stats[cat]
     }));
-  })();
+  }, [orders, menu]);
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto px-6 lg:px-10 py-6">
