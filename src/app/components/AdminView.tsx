@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area 
@@ -41,32 +41,50 @@ export const AdminView: React.FC = () => {
   // Reservation assignment state
   const [tableAssignment, setTableAssignment] = useState<{ [resId: string]: string }>({});
 
-  const refreshData = async () => {
+  const refreshData = useCallback(async (targetTab?: string) => {
     try {
+      const currentTab = targetTab || activeTab;
+
+      // Tab-aware polling: Only fetch what's needed for the current view
+      const needsOrders = currentTab === 'analytics';
+      const needsMenu = currentTab === 'analytics' || currentTab === 'menu';
+      const needsReservations = currentTab === 'analytics' || currentTab === 'reservations';
+      const needsTables = currentTab === 'reservations' || currentTab === 'tables';
+
       const [nextOrders, nextMenu, nextReservations, nextTables] = await Promise.all([
-        api.getOrders(),
-        api.getMenu(),
-        api.getReservations(),
-        api.getTables(),
+        needsOrders ? api.getOrders() : Promise.resolve(null),
+        needsMenu ? api.getMenu() : Promise.resolve(null),
+        needsReservations ? api.getReservations() : Promise.resolve(null),
+        needsTables ? api.getTables() : Promise.resolve(null),
       ]);
 
-      setOrders(nextOrders);
-      setMenu(nextMenu);
-      setReservations(nextReservations);
-      setTables(nextTables);
+      if (nextOrders !== null) {
+        setOrders(prev => JSON.stringify(prev) === JSON.stringify(nextOrders) ? prev : nextOrders);
+      }
+      if (nextMenu !== null) {
+        setMenu(prev => JSON.stringify(prev) === JSON.stringify(nextMenu) ? prev : nextMenu);
+      }
+      if (nextReservations !== null) {
+        setReservations(prev => JSON.stringify(prev) === JSON.stringify(nextReservations) ? prev : nextReservations);
+      }
+      if (nextTables !== null) {
+        setTables(prev => JSON.stringify(prev) === JSON.stringify(nextTables) ? prev : nextTables);
+      }
+
       setDataError('');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to load admin data.');
     }
-  };
+  }, [activeTab]);
 
   useEffect(() => {
     void refreshData();
     const interval = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       void refreshData();
     }, 4000); // Poll database
     return () => clearInterval(interval);
-  }, []);
+  }, [refreshData]);
 
   // Table CRUD Operations
   const handleOpenEditTable = (table: RestaurantTable) => {
@@ -213,12 +231,12 @@ export const AdminView: React.FC = () => {
   };
 
   // --- ANALYTICS CALCULATIONS ---
-  const totalSales = orders.reduce((sum, o) => o.status === 'delivered' ? sum + o.total : sum, 0);
-  const totalOrdersCount = orders.length;
-  const activeReservationsCount = reservations.filter(r => r.status === 'pending').length;
+  const totalSales = useMemo(() => orders.reduce((sum, o) => o.status === 'delivered' ? sum + o.total : sum, 0), [orders]);
+  const totalOrdersCount = useMemo(() => orders.length, [orders]);
+  const activeReservationsCount = useMemo(() => reservations.filter(r => r.status === 'pending').length, [reservations]);
   
   // Sales Trend chart data (Hourly mock calculation based on real times)
-  const salesByHour = (() => {
+  const salesByHour = useMemo(() => {
     const hourlyData: { [key: string]: number } = {};
     orders.forEach(o => {
       if (o.status !== 'delivered') return;
@@ -243,10 +261,10 @@ export const AdminView: React.FC = () => {
       hour: h + ':00',
       Sales: Number(hourlyData[h].toFixed(2))
     }));
-  })();
+  }, [orders]);
 
   // Menu Category Popularity chart data
-  const categoryStats = (() => {
+  const categoryStats = useMemo(() => {
     const stats: { [key: string]: number } = { Starters: 0, Mains: 0, Desserts: 0, Beverages: 0 };
     orders.forEach(o => {
       o.items.forEach(it => {
@@ -259,7 +277,7 @@ export const AdminView: React.FC = () => {
       name: cat,
       Orders: stats[cat]
     }));
-  })();
+  }, [orders, menu]);
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto px-6 lg:px-10 py-6">
