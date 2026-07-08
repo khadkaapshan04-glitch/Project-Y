@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area 
@@ -41,32 +41,53 @@ export const AdminView: React.FC = () => {
   // Reservation assignment state
   const [tableAssignment, setTableAssignment] = useState<{ [resId: string]: string }>({});
 
-  const refreshData = async () => {
+  const refreshData = useCallback(async (targetTab?: string) => {
     try {
+      const active = targetTab || activeTab;
+
+      // Tab-aware data fetching
+      const shouldFetchOrders = active === 'analytics';
+      const shouldFetchMenu = active === 'analytics' || active === 'menu';
+      const shouldFetchReservations = active === 'analytics' || active === 'reservations';
+      const shouldFetchTables = active === 'analytics' || active === 'reservations' || active === 'tables';
+
       const [nextOrders, nextMenu, nextReservations, nextTables] = await Promise.all([
-        api.getOrders(),
-        api.getMenu(),
-        api.getReservations(),
-        api.getTables(),
+        shouldFetchOrders ? api.getOrders() : Promise.resolve(null),
+        shouldFetchMenu ? api.getMenu() : Promise.resolve(null),
+        shouldFetchReservations ? api.getReservations() : Promise.resolve(null),
+        shouldFetchTables ? api.getTables() : Promise.resolve(null),
       ]);
 
-      setOrders(nextOrders);
-      setMenu(nextMenu);
-      setReservations(nextReservations);
-      setTables(nextTables);
+      // State-change guards with JSON.stringify to prevent redundant re-renders
+      if (nextOrders && JSON.stringify(nextOrders) !== JSON.stringify(orders)) {
+        setOrders(nextOrders);
+      }
+      if (nextMenu && JSON.stringify(nextMenu) !== JSON.stringify(menu)) {
+        setMenu(nextMenu);
+      }
+      if (nextReservations && JSON.stringify(nextReservations) !== JSON.stringify(reservations)) {
+        setReservations(nextReservations);
+      }
+      if (nextTables && JSON.stringify(nextTables) !== JSON.stringify(tables)) {
+        setTables(nextTables);
+      }
+
       setDataError('');
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Unable to load admin data.');
     }
-  };
+  }, [activeTab, orders, menu, reservations, tables]);
 
   useEffect(() => {
     void refreshData();
     const interval = setInterval(() => {
-      void refreshData();
+      // Visibility guard: Skip polling if the document is hidden
+      if (document.visibilityState === 'visible') {
+        void refreshData();
+      }
     }, 4000); // Poll database
     return () => clearInterval(interval);
-  }, []);
+  }, [refreshData]);
 
   // Table CRUD Operations
   const handleOpenEditTable = (table: RestaurantTable) => {
@@ -213,12 +234,18 @@ export const AdminView: React.FC = () => {
   };
 
   // --- ANALYTICS CALCULATIONS ---
-  const totalSales = orders.reduce((sum, o) => o.status === 'delivered' ? sum + o.total : sum, 0);
-  const totalOrdersCount = orders.length;
-  const activeReservationsCount = reservations.filter(r => r.status === 'pending').length;
+  const totalSales = useMemo(() =>
+    orders.reduce((sum, o) => o.status === 'delivered' ? sum + o.total : sum, 0),
+    [orders]
+  );
+  const totalOrdersCount = useMemo(() => orders.length, [orders]);
+  const activeReservationsCount = useMemo(() =>
+    reservations.filter(r => r.status === 'pending').length,
+    [reservations]
+  );
   
   // Sales Trend chart data (Hourly mock calculation based on real times)
-  const salesByHour = (() => {
+  const salesByHour = useMemo(() => {
     const hourlyData: { [key: string]: number } = {};
     orders.forEach(o => {
       if (o.status !== 'delivered') return;
@@ -243,10 +270,10 @@ export const AdminView: React.FC = () => {
       hour: h + ':00',
       Sales: Number(hourlyData[h].toFixed(2))
     }));
-  })();
+  }, [orders]);
 
   // Menu Category Popularity chart data
-  const categoryStats = (() => {
+  const categoryStats = useMemo(() => {
     const stats: { [key: string]: number } = { Starters: 0, Mains: 0, Desserts: 0, Beverages: 0 };
     orders.forEach(o => {
       o.items.forEach(it => {
@@ -259,7 +286,7 @@ export const AdminView: React.FC = () => {
       name: cat,
       Orders: stats[cat]
     }));
-  })();
+  }, [orders, menu]);
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto px-6 lg:px-10 py-6">
