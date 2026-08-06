@@ -313,39 +313,99 @@ app.post('/api/auth/login', asyncHandler(async (req, res) => {
     return;
   }
 
-  let userProfile;
-  const existing = await pool.query('SELECT email, full_name, role FROM profiles WHERE lower(email) = lower($1)', [email]);
+  const existing = await pool.query(
+    'SELECT email, full_name, role, is_verified FROM profiles WHERE lower(email) = lower($1)',
+    [email]
+  );
 
-  if (existing.rows[0]) {
-    userProfile = existing.rows[0];
-  } else {
-    const fullName = email
-      .split('@')[0]
-      .replace(/[^a-zA-Z]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() || 'Guest';
-
-    const created = await pool.query(
-      `INSERT INTO profiles (email, full_name, role)
-       VALUES ($1, $2, 'customer')
-       RETURNING email, full_name, role`,
-      [email, fullName]
-    );
-    userProfile = created.rows[0];
+  if (!existing.rows[0]) {
+    res.status(401).json({ error: 'Account not found. Please sign up first.' });
+    return;
   }
 
-  const user = mapProfile(userProfile);
-  const token = generateToken(userProfile);
+  if (!existing.rows[0].is_verified) {
+    // Re-generate and "send" a new code so they can verify
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    await pool.query('UPDATE profiles SET verification_code = $1 WHERE lower(email) = lower($2)', [code, email]);
+    console.log(`\n📧 Verification code for ${email}: ${code}\n`);
+    res.status(403).json({ error: 'Email not verified. A new verification code has been sent.', needsVerification: true });
+    return;
+  }
 
-  // Set HTTP-only cookie
-  res.cookie('token', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-  });
+  const user = mapProfile(existing.rows[0]);
+  const token = generateToken(existing.rows[0]);
+  res.json({ ...user, token });
+}));
 
-  res.status(existing.rows[0] ? 200 : 201).json({ ...user, token });
+app.post('/api/auth/signup', asyncHandler(async (req, res) => {
+  requireFields(req.body, ['email', 'fullName']);
+  const email = String(req.body.email).trim().toLowerCase();
+  const fullName = String(req.body.fullName).trim();
+
+  if (!email.includes('@')) {
+    res.status(400).json({ error: 'A valid email address is required.' });
+    return;
+  }
+
+  const existing = await pool.query('SELECT email, is_verified FROM profiles WHERE lower(email) = lower($1)', [email]);
+  if (existing.rows[0]) {
+    if (!existing.rows[0].is_verified) {
+      // Re-send verification code for unverified accounts
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      await pool.query('UPDATE profiles SET verification_code = $1, full_name = $2 WHERE lower(email) = lower($3)', [code, fullName, email]);
+      console.log(`\n📧 Verification code for ${email}: ${code}\n`);
+      res.status(200).json({ message: 'Verification code re-sent. Please check your email.', needsVerification: true });
+      return;
+    }
+    res.status(400).json({ error: 'Account already exists. Please sign in.' });
+    return;
+  }
+
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  await pool.query(
+    `INSERT INTO profiles (email, full_name, role, is_verified, verification_code)
+     VALUES ($1, $2, 'customer', false, $3)`,
+    [email, fullName, code]
+  );
+
+  console.log(`\n📧 Verification code for ${email}: ${code}\n`);
+  res.status(201).json({ message: 'Account created. Please verify your email.', needsVerification: true });
+}));
+
+app.post('/api/auth/verify', asyncHandler(async (req, res) => {
+  requireFields(req.body, ['email', 'code']);
+  const email = String(req.body.email).trim().toLowerCase();
+  const code = String(req.body.code).trim();
+
+  const existing = await pool.query(
+    'SELECT email, full_name, role, verification_code, is_verified FROM profiles WHERE lower(email) = lower($1)',
+    [email]
+  );
+
+  if (!existing.rows[0]) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+
+  if (existing.rows[0].is_verified) {
+    res.status(400).json({ error: 'Email is already verified. Please sign in.' });
+    return;
+  }
+
+  if (existing.rows[0].verification_code !== code) {
+    res.status(400).json({ error: 'Invalid verification code. Please try again.' });
+    return;
+  }
+
+  await pool.query(
+    'UPDATE profiles SET is_verified = true, verification_code = NULL WHERE lower(email) = lower($1)',
+    [email]
+  );
+
+  const verified = await pool.query('SELECT email, full_name, role FROM profiles WHERE lower(email) = lower($1)', [email]);
+  const user = mapProfile(verified.rows[0]);
+  const token = generateToken(verified.rows[0]);
+  res.json({ ...user, token });
 }));
 
 app.post('/api/auth/logout', (req, res) => {
@@ -421,7 +481,7 @@ app.get('/api/orders', authMiddleware, asyncHandler(async (req, res) => {
   res.json(await getOrders({ email }));
 }));
 
-app.post('/api/orders', asyncHandler(async (req, res) => {
+app.post('/api/orders', authMiddleware, asyncHandler(async (req, res) => {
   requireFields(req.body, ['customerName', 'customerEmail', 'items', 'type']);
   if (!Array.isArray(req.body.items) || req.body.items.length === 0) {
     res.status(400).json({ error: 'At least one order item is required.' });
@@ -538,8 +598,26 @@ app.get('/api/reservations', authMiddleware, asyncHandler(async (req, res) => {
   res.json(await getReservations({ email }));
 }));
 
-app.post('/api/reservations', asyncHandler(async (req, res) => {
+app.post('/api/reservations', authMiddleware, asyncHandler(async (req, res) => {
   requireFields(req.body, ['name', 'email', 'phone', 'date', 'time', 'guests']);
+  
+  const name = String(req.body.name).trim();
+  const phone = String(req.body.phone).trim();
+  const guests = Number(req.body.guests);
+
+  if (name.length < 2 || /^\d+$/.test(name)) {
+    return res.status(400).json({ error: 'Name must be a valid text string (cannot be purely numbers).' });
+  }
+
+  const phoneDigits = phone.replace(/\D/g, '');
+  if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+    return res.status(400).json({ error: 'Phone number must contain between 7 and 15 digits.' });
+  }
+
+  if (!Number.isInteger(guests) || guests <= 0) {
+    return res.status(400).json({ error: 'Guest count must be a positive integer.' });
+  }
+
   const id = genId('res');
   const table = await findTable(req.body.tableId);
 
@@ -559,12 +637,12 @@ app.post('/api/reservations', asyncHandler(async (req, res) => {
     VALUES ($1, $2, $3, $4, $5::date, $6::time, $7, 'pending', $8, $9)`,
     [
       id,
-      req.body.name,
+      name,
       String(req.body.email).trim().toLowerCase(),
-      req.body.phone,
+      phone,
       req.body.date,
       req.body.time,
-      Number(req.body.guests),
+      guests,
       table?.id || null,
       table?.number || req.body.tableNumber || null,
     ]
@@ -633,6 +711,7 @@ app.patch('/api/reservations/:id/status', authMiddleware, requireRole('admin'), 
 app.get('/api/tables/available', asyncHandler(async (req, res) => {
   const guests = Number(req.query.guests || 1);
   const date = req.query.date;
+  const time = req.query.time;
 
   const result = await pool.query(
     `SELECT t.id, t.number, t.capacity, t.type, t.position_x, t.position_y
@@ -646,10 +725,14 @@ app.get('/api/tables/available', asyncHandler(async (req, res) => {
            WHERE r.table_id = t.id
              AND r.status <> 'cancelled'
              AND r.date = $2::date
+             AND (
+               $3::time IS NULL 
+               OR abs(extract(epoch from (r.reservation_time - $3::time))) < 7200
+             )
          )
        )
      ORDER BY t.capacity, t.number`,
-    [guests, date || null]
+    [guests, date || null, time || null]
   );
   res.json(result.rows.map(mapTable));
 }));

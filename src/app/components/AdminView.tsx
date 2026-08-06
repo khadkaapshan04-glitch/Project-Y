@@ -28,7 +28,7 @@ export const AdminView: React.FC = () => {
   const [isCreatingTable, setIsCreatingTable] = useState(false);
   const [tableNum, setTableNum] = useState('');
   const [tableCapacity, setTableCapacity] = useState(2);
-  const [tableType, setTableType] = useState<'booth' | 'standard' | 'outdoor'>('standard');
+  const [tableType, setTableType] = useState<'corner' | 'middle' | 'bar'>('middle');
   const [tablePosX, setTablePosX] = useState(50);
   const [tablePosY, setTablePosY] = useState(50);
   const [crudName, setCrudName] = useState('');
@@ -94,9 +94,19 @@ export const AdminView: React.FC = () => {
       return;
     }
 
+    if (!/^\d+$/.test(tableNum.trim())) {
+      alert('Table number must be a valid numeric value (numbers only).');
+      return;
+    }
+
+    if (!Number.isInteger(Number(tableCapacity)) || Number(tableCapacity) <= 0) {
+      alert('Table capacity must be a positive whole number.');
+      return;
+    }
+
     const savedTable: RestaurantTable = {
       id: isEditingTable ? isEditingTable.id : 't_' + Math.random().toString(36).substr(2, 9),
-      number: tableNum,
+      number: tableNum.trim(),
       capacity: Number(tableCapacity),
       type: tableType,
       position: { x: Number(tablePosX), y: Number(tablePosY) }
@@ -151,13 +161,29 @@ export const AdminView: React.FC = () => {
       return;
     }
 
+    if (crudName.trim().length < 2 || /^\d+$/.test(crudName.trim())) {
+      alert('Dish name must be a valid text title (cannot be purely numbers).');
+      return;
+    }
+
+    const priceNum = Number(crudPrice);
+    if (isNaN(priceNum) || priceNum <= 0) {
+      alert('Dish price must be a valid positive number.');
+      return;
+    }
+
+    if (!/^https?:\/\/.+/.test(crudImg.trim())) {
+      alert('Please enter a valid HTTP/HTTPS image URL.');
+      return;
+    }
+
     const savedItem: MenuItem = {
       id: isEditing ? isEditing.id : 'm_' + Math.random().toString(36).substr(2, 9),
-      name: crudName,
+      name: crudName.trim(),
       description: crudDesc,
-      price: Number(crudPrice),
+      price: priceNum,
       category: crudCategory,
-      image_url: crudImg,
+      image_url: crudImg.trim(),
       is_available: crudAvailable
     };
 
@@ -742,9 +768,9 @@ export const AdminView: React.FC = () => {
                         value={tableType} onChange={e => setTableType(e.target.value as any)}
                         className="w-full px-3.5 py-2 rounded-xl bg-secondary border border-border/30 text-xs focus:outline-none focus:border-accent"
                       >
-                        <option value="standard">Standard</option>
-                        <option value="booth">Booth</option>
-                        <option value="outdoor">Outdoor</option>
+                        <option value="corner">Corner</option>
+                        <option value="middle">Middle</option>
+                        <option value="bar">Bar</option>
                       </select>
                     </div>
 

@@ -122,30 +122,49 @@ export const api = {
   },
 
   async login(email: string): Promise<UserProfile | null> {
-    try {
-      const response = await request<UserProfile & { token?: string }>('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email }),
-      });
-      
-      if (!response) {
-        return null;
-      }
+    const response = await request<UserProfile & { token?: string; needsVerification?: boolean }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    
+    if (!response) return null;
 
-      if (response.token) {
-        const { token, ...user } = response;
-        storage.setItem(TOKEN_KEY, token);
-        storage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
-        return user as UserProfile;
-      }
-      
-      // Fallback if token is missing from response
-      storage.setItem(CURRENT_USER_KEY, JSON.stringify(response));
-      return response as UserProfile;
-    } catch (error) {
-      console.error('Login failed:', error);
-      throw error;
+    if (response.token) {
+      const { token, ...user } = response;
+      storage.setItem(TOKEN_KEY, token);
+      storage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+      return user as UserProfile;
     }
+    
+    storage.setItem(CURRENT_USER_KEY, JSON.stringify(response));
+    return response as UserProfile;
+  },
+
+  async signup(email: string, fullName: string): Promise<{ needsVerification: boolean; message?: string }> {
+    const response = await request<{ message?: string; needsVerification?: boolean }>('/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email, fullName }),
+    });
+    return { needsVerification: true, message: response?.message };
+  },
+
+  async verify(email: string, code: string): Promise<UserProfile | null> {
+    const response = await request<UserProfile & { token?: string }>('/auth/verify', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    });
+    
+    if (!response) return null;
+
+    if (response.token) {
+      const { token, ...user } = response;
+      storage.setItem(TOKEN_KEY, token);
+      storage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+      return user as UserProfile;
+    }
+    
+    storage.setItem(CURRENT_USER_KEY, JSON.stringify(response));
+    return response as UserProfile;
   },
 
   async logout() {

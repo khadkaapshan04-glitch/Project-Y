@@ -94,12 +94,37 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
       return;
     }
     if (!resName || !resEmail || !resPhone || !resDate || !resTime) {
-      alert('Please fill out all table booking fields.');
+      setBookingError('Please fill out all table booking fields.');
+      return;
+    }
+
+    // String validation for Name (must contain valid text, no numbers)
+    if (resName.trim().length < 2 || /\d/.test(resName)) {
+      setBookingError('Please enter a valid Full Name containing text letters only (numbers are not allowed).');
+      return;
+    }
+
+    // Email validation
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resEmail.trim())) {
+      setBookingError('Please enter a valid email address.');
+      return;
+    }
+
+    // Number/Phone validation (must contain valid digits)
+    const phoneDigits = resPhone.replace(/\D/g, '');
+    if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+      setBookingError('Please enter a valid phone number containing 7 to 15 digits.');
+      return;
+    }
+
+    // Guests count number validation
+    if (!Number.isInteger(Number(resGuests)) || Number(resGuests) <= 0) {
+      setBookingError('Guest count must be a positive number.');
       return;
     }
 
     if (!selectedTableId) {
-      alert('Please select an available table from the layout.');
+      setBookingError('Please select an available table from the layout.');
       return;
     }
 
@@ -234,8 +259,8 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
                       type="text" 
                       required
                       value={resName} 
-                      onChange={e => setResName(e.target.value)} 
-                      placeholder="Your Name"
+                      onChange={e => setResName(e.target.value.replace(/\d/g, ''))} 
+                      placeholder="Your Name (Letters only)"
                       className="w-full px-4 py-2.5 rounded-xl bg-secondary border border-border/30 text-xs text-foreground focus:outline-none focus:border-accent/40"
                     />
                   </div>
@@ -256,8 +281,8 @@ export function BookTablePage({ currentUser, onOpenAuth }: BookTablePageProps) {
                       type="tel" 
                       required
                       value={resPhone} 
-                      onChange={e => setResPhone(e.target.value)} 
-                      placeholder="e.g. +1 (555) 123-4567"
+                      onChange={e => setResPhone(e.target.value.replace(/[^\d\s+\-()]/g, ''))} 
+                      placeholder="e.g. +1 (555) 123-4567 (Digits only)"
                       className="w-full px-4 py-2.5 rounded-xl bg-secondary border border-border/30 text-xs text-foreground focus:outline-none focus:border-accent/40"
                     />
                   </div>

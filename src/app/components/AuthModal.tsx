@@ -10,7 +10,9 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSuccess }) => {
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
+  const [fullName, setFullName] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -23,19 +25,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
       return;
     }
 
+    if (mode === 'signup' && !fullName.trim()) {
+      setError('Please enter your full name.');
+      return;
+    }
+
     setIsSubmitting(true);
     setError('');
 
     try {
-      const user = await api.login(email);
+      const user = mode === 'signup' 
+        ? await api.signup(email, fullName)
+        : await api.login(email);
+        
       if (user) {
         onLoginSuccess(user);
         onClose();
       } else {
-        setError('Something went wrong during login.');
+        setError(`Something went wrong during ${mode}.`);
       }
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Something went wrong during login.');
+      setError(error instanceof Error ? error.message : `Something went wrong during ${mode}.`);
     } finally {
       setIsSubmitting(false);
     }
@@ -77,11 +87,36 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
 
         <div className="p-6 md:p-8">
           <div className="text-center mb-6">
-            <h3 className="font-display text-2xl font-bold mb-1 text-foreground">Welcome to Flavoré</h3>
-            <p className="text-xs text-muted-foreground">Sign in to manage reservations, order food, and access dashboards.</p>
+            <h3 className="font-display text-2xl font-bold mb-1 text-foreground">
+              {mode === 'login' ? 'Welcome Back' : 'Create an Account'}
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              {mode === 'login' 
+                ? 'Sign in to manage reservations, order food, and access dashboards.' 
+                : 'Sign up to book tables and order gourmet meals.'}
+            </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === 'signup' && (
+              <div>
+                <label className="block text-xs font-semibold text-foreground/80 mb-1.5">Full Name</label>
+                <div className="relative">
+                  <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => {
+                      setFullName(e.target.value);
+                      setError('');
+                    }}
+                    placeholder="John Doe"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-secondary border border-border/30 text-sm focus:outline-none focus:border-accent/60 focus:ring-1 focus:ring-accent/40 text-foreground transition-all"
+                  />
+                </div>
+              </div>
+            )}
+            
             <div>
               <label className="block text-xs font-semibold text-foreground/80 mb-1.5">Email Address</label>
               <div className="relative">
@@ -105,8 +140,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
               disabled={isSubmitting}
               className="w-full py-2.5 rounded-xl bg-accent text-white text-sm font-semibold hover:shadow-md hover:bg-accent/90 transition-all cursor-pointer"
             >
-              {isSubmitting ? 'Signing in...' : 'Continue with Email'}
+              {isSubmitting ? (mode === 'login' ? 'Signing in...' : 'Signing up...') : (mode === 'login' ? 'Sign In' : 'Create Account')}
             </button>
+
+            <div className="text-center mt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode(mode === 'login' ? 'signup' : 'login');
+                  setError('');
+                }}
+                className="text-xs text-accent hover:underline font-medium cursor-pointer"
+              >
+                {mode === 'login' ? "Don't have an account? Sign Up" : "Already have an account? Sign In"}
+              </button>
+            </div>
           </form>
 
           <div className="relative my-6">

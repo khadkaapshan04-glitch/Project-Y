@@ -74,6 +74,24 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
       }
       return [...prev, { menuItem: item, quantity: 1 }];
     });
+  };
+
+  const addCategoryToCart = () => {
+    const availableItems = filteredMenu.filter(item => item.is_available);
+    if (availableItems.length === 0) return;
+    
+    setCart(prev => {
+      let updated = [...prev];
+      availableItems.forEach(item => {
+        const existingIdx = updated.findIndex(i => i.menuItem.id === item.id);
+        if (existingIdx >= 0) {
+          updated[existingIdx] = { ...updated[existingIdx], quantity: updated[existingIdx].quantity + 1 };
+        } else {
+          updated.push({ menuItem: item, quantity: 1 });
+        }
+      });
+      return updated;
+    });
     setIsCartOpen(true);
   };
 
@@ -101,17 +119,22 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
       return;
     }
     if (cart.length === 0) return;
-    if (orderType === 'dine-in' && !tableNumber) {
-      alert('Please enter a table number for Dine-In orders.');
-      return;
+    if (orderType === 'dine-in') {
+      if (!tableNumber || !/^\d+$/.test(tableNumber.trim())) {
+        setCheckoutError('Please enter a valid numeric Table Number (numbers only).');
+        return;
+      }
     }
-    if (orderType === 'delivery' && !deliveryAddress.trim()) {
-      alert('Please enter a delivery address.');
-      return;
-    }
-    if (orderType === 'delivery' && !deliveryPhone.trim()) {
-      alert('Please enter a contact phone number for delivery.');
-      return;
+    if (orderType === 'delivery') {
+      if (!deliveryAddress.trim() || deliveryAddress.trim().length < 5) {
+        setCheckoutError('Please enter a valid delivery address (minimum 5 characters).');
+        return;
+      }
+      const phoneDigits = deliveryPhone.replace(/\D/g, '');
+      if (!deliveryPhone.trim() || phoneDigits.length < 7 || phoneDigits.length > 15) {
+        setCheckoutError('Please enter a valid contact phone number containing 7 to 15 digits.');
+        return;
+      }
     }
 
     setIsSubmittingOrder(true);
@@ -167,8 +190,8 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
             )}
           </div>
 
-          {/* Category Filter Tabs */}
-          <div className="flex flex-wrap items-center justify-center gap-2 mb-10">
+          {/* Category Filter Tabs & Bulk Add */}
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-8">
             {categories.map((cat) => (
               <button
                 key={cat}
@@ -182,6 +205,14 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
                 {cat}
               </button>
             ))}
+
+            <button
+              onClick={addCategoryToCart}
+              className="px-4 py-2 rounded-full text-xs font-bold bg-accent/10 border border-accent/30 text-accent hover:bg-accent/20 transition-all cursor-pointer flex items-center gap-1.5"
+              title="Add all available dishes in this category to your order"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add All {activeCategory} Items
+            </button>
           </div>
 
           {/* Menu Items Grid */}
@@ -238,13 +269,37 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
                   </div>
 
                   <div className="p-4 pt-0" style={{ transform: 'translateZ(40px)' }}>
-                    <button
-                      onClick={() => addToCart(item)}
-                      disabled={!item.is_available}
-                      className="w-full py-2 bg-secondary group-hover:bg-accent group-hover:text-white rounded-xl text-[11px] font-semibold text-foreground flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add to Order
-                    </button>
+                    {(() => {
+                      const cartItem = cart.find(c => c.menuItem.id === item.id);
+                      if (cartItem) {
+                        return (
+                          <div className="flex items-center justify-between bg-accent/10 border border-accent/30 rounded-xl p-1 text-xs font-bold text-accent">
+                            <button
+                              onClick={() => updateQuantity(item.id, -1)}
+                              className="w-7 h-7 rounded-lg bg-card hover:bg-accent hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-border/20 text-foreground"
+                            >
+                              -
+                            </button>
+                            <span className="font-display font-bold text-sm px-2 text-foreground">{cartItem.quantity} in Order</span>
+                            <button
+                              onClick={() => updateQuantity(item.id, 1)}
+                              className="w-7 h-7 rounded-lg bg-card hover:bg-accent hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-border/20 text-foreground"
+                            >
+                              +
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <button
+                          onClick={() => addToCart(item)}
+                          disabled={!item.is_available}
+                          className="w-full py-2 bg-secondary group-hover:bg-accent group-hover:text-white rounded-xl text-[11px] font-semibold text-foreground flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Add to Order
+                        </button>
+                      );
+                    })()}
                   </div>
                 </motion.div>
               ))}
@@ -254,24 +309,35 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
         </div>
       </section>
 
-      {/* Floating Cart Button */}
+      {/* Multi-Item Order Floating Action Bar */}
       {cart.length > 0 && (
         <motion.div
-          initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          className="fixed bottom-8 right-8 z-40"
+          initial={{ y: 80, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 w-[90%] max-w-lg"
         >
-          <motion.button
-            whileHover={{ scale: 1.06 }}
-            whileTap={{ scale: 0.94 }}
-            onClick={() => setIsCartOpen(true)}
-            className="bg-accent text-white rounded-full w-16 h-16 flex items-center justify-center text-2xl font-bold shadow-lg cursor-pointer hover:shadow-xl transition-all relative"
-          >
-            <ShoppingCart className="w-6 h-6" />
-            <span className="absolute -top-1 -right-1 bg-foreground text-white text-xs rounded-full w-5 h-5 flex items-center justify-center">
-              {cart.reduce((sum, i) => sum + i.quantity, 0)}
-            </span>
-          </motion.button>
+          <div className="bg-card/95 backdrop-blur-md border border-accent/30 rounded-2xl p-3.5 shadow-2xl flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-accent text-white flex items-center justify-center font-bold text-sm shadow-md">
+                {cart.reduce((sum, i) => sum + i.quantity, 0)}
+              </div>
+              <div>
+                <div className="text-xs font-bold text-foreground">
+                  {cart.length} Unique Dish{cart.length > 1 ? 'es' : ''} Selected
+                </div>
+                <div className="text-[10px] text-accent font-bold">
+                  Subtotal: ${cartSubtotal.toFixed(2)}
+                </div>
+              </div>
+            </div>
+
+            <button
+              onClick={() => setIsCartOpen(true)}
+              className="px-5 py-2.5 bg-accent hover:bg-accent/90 text-white rounded-xl text-xs font-bold tracking-wider shadow-lg transition-all cursor-pointer flex items-center gap-2"
+            >
+              <ShoppingCart className="w-4 h-4" /> Order All Items ({cart.reduce((sum, i) => sum + i.quantity, 0)}) →
+            </button>
+          </div>
         </motion.div>
       )}
 
@@ -413,9 +479,9 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
                             <input 
                               type="text" 
                               required
-                              placeholder="e.g. 5"
+                              placeholder="e.g. 5 (Numbers only)"
                               value={tableNumber} 
-                              onChange={e => setTableNumber(e.target.value)} 
+                              onChange={e => setTableNumber(e.target.value.replace(/\D/g, ''))} 
                               className="w-full px-3 py-1.5 rounded-lg bg-card border border-border/35 text-xs focus:outline-none focus:border-accent"
                             />
                           </motion.div>
@@ -465,9 +531,9 @@ export function MenuPage({ currentUser, onOpenAuth }: MenuPageProps) {
                               <input 
                                 type="tel" 
                                 required
-                                placeholder="+1 (555) 123-4567"
+                                placeholder="+1 (555) 123-4567 (Digits only)"
                                 value={deliveryPhone} 
-                                onChange={e => setDeliveryPhone(e.target.value)} 
+                                onChange={e => setDeliveryPhone(e.target.value.replace(/[^\d\s+\-()]/g, ''))} 
                                 className="w-full px-3 py-2 rounded-lg bg-card border border-border/35 text-xs focus:outline-none focus:border-accent transition-colors"
                               />
                             </div>
